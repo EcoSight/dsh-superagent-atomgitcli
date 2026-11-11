@@ -118,7 +118,8 @@ describe('gitcode account resolution', () => {
 })
 function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
-  store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config } } }))
+  store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config } },
+    policy: { sources: { gitcode: { allowed: [{ id: 'alice' }] } } } }))
   const board = new HealthBoard()
   const sources = new SourceRegistry(() => store.settings(), board)
   sources.register(gitcodeKind)
@@ -384,5 +385,19 @@ describe('gitcode kind assembly', () => {
     for (const dispose of disposers) await dispose()
     expect(sources.kind(SOURCE)).toBeUndefined()
     store.close()
+  })
+})
+
+describe('gitcode M1 (mock level)', () => {
+  it('takes an allowed sender\'s mention through the gate as an explicit candidate', async () => {
+    const h = host({ observeComments: true })
+    const stamp = future()
+    gc(h, { 'issues/comments': [{ ...commentItem(stamp), body: '@agent-bot please fix the leak' }] })
+    await pollRound(h.ctx)
+    const id = key('gitcode-comment', '99', stamp)
+    expect(h.store.triggers.get(id)).toBeDefined()
+    expect(h.store.threads.get('gitcode:issue:1')).toBeDefined()
+    expect(h.engine.candidate(id)?.strength).toBe('explicit')
+    h.store.close()
   })
 })
