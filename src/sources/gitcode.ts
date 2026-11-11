@@ -10,7 +10,7 @@ import { health, type Health, type SourceContext } from './host.ts'
 import { cursorAt, pollThreads as pollEach, POLL_HORIZON_MS } from './poll.ts'
 import type { SourceKind } from './kind.ts'
 
-const GitcodeConfigSchema = GitcodeAccountSchema.extend({
+export const GitcodeConfigSchema = GitcodeAccountSchema.extend({
   pollSeconds: z.number().int().min(60).max(3600).default(60),
   failuresBeforeError: z.number().int().min(1).max(20).default(3),
   observeIssues: z.boolean().default(false), observePulls: z.boolean().default(false),
