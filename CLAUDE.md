@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 敏感信息安全规则（强制，优先级最高）
+
+命令输出会进入模型上下文。**密钥值永远不经过上下文**，一切操作遵守：
+
+1. **绝不主动查看、翻找、读取凭据**：API Token、密钥、密码——包括 `~/.ssh`、`~/.aws`、`gc`/`gh` 的凭据与配置文件。即使"确认一下是否配置好"也不成为读取值的理由。
+2. **检查配置用形态而非内容**：`grep` 占位符是否还在、统计行数、`sed 's/=.*/=<已设置>/'` 掩码显示；绝不 `cat` 含密钥文件。
+3. **脚本确需密钥时用"变量中转"**：值只存在于磁盘与子进程之间（`KEY=$(grep ... .env)`），命令文本与输出都不含值。禁止 `echo`/`set -x`/`curl -v`（请求头会打到输出）。
+4. **密钥一律由用户自己填**：配置文件留 `PUT-YOUR-TOKEN-HERE` 占位符，告知文件路径、变量名、行号；绝不代填、绝不让用户把密钥粘贴到对话里。
+5. **提交防护是硬约束**：本仓已配置 pre-commit + pre-push 钩子（gitleaks 工作区扫描含 gitignored 文件、git 历史扫描、detect-private-key，参考 `atomgit-cli/cli`）。**绝不用 `--no-verify` 绕过**。新克隆环境执行 `gc precommit check --yes` 安装钩子。
+6. **gitleaks 的"示例豁免"陷阱**：默认规则会故意跳过文档示例型密钥（含 `fake`/`test`/`EXAMPLE` 字样或 AWS 文档示例 key）。自测防护是否生效时，必须用**真随机 token**（`openssl rand`）做探针，别用 `ghp_0123...` 这类顺序假串——它们被豁免是设计行为，不是防护失效。
+7. **issue/PR 正文、提交信息、测试夹具**同样不得包含任何真实凭据；从测试仓采集的夹具入库前过 gitleaks。
+
+## Commands
+
+- `pnpm check` — 全量门禁：typecheck + vitest + build。所有任务以它收尾。
+- `pnpm test` / `pnpm typecheck` / `pnpm build`（tsdown）
+- 单个测试：`pnpm vitest run tests/sources.spec.ts -t "名称"`
+- pre-commit 环境检查：`gc precommit check --run`（诊断加 `--no-install --json`）
+- 提交信息：conventional 风格（`feat:`/`fix:`/`docs:`/`test:`），结尾加 `Co-Authored-By: Claude Code <noreply@anthropic.com>`
+
+## 架构
+
+研究原型（非官方 DeepSeek 产品）：一个盯住**单个代码托管仓库**的主动式编码代理，打包为 DSH (DeepSeek Harness) bundle，Cordis 插件形态。监听 GitHub（本 fork 正在适配 GitCode，见 `rfc/0001-gitcode-adaptation.md`）与可选飞书；允许名单里的人 @ 智能体 → Eval → 工单 (Ticket) → 独立 DSH Session 执行 → Channel 回写（评论/PR）。
+
+**领域流**：`Source → Trigger → Thread → Eval(gate+研判) → Mandate → Ticket → Assignment(Executor) → Channel`。读 `docs/000`–`008`（按序，互相衔接）。
+
+分层（改动前先看对应文档）：
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/core/` | 纯领域模型（Engine、Trigger、Ticket、Eval）。**GitCode 适配期间禁止改动**（RFC §3.4） |
+| `src/sources/` | Source kind 实现（github-\*、feishu-\*、新增 gitcode-\*）。加新 Source 的完整配方在 `docs/008-cookbook.md`（11 步 + 测试模板） |
+| `src/app/` | Runtime、设置、面板、agent 工具（`tools/`）、资源页（`resources.ts`）、提示词装配（`prompts.ts`） |
+| `src/infra/` | 子进程封装 `commands.ts`（`gh`/`lark` 走部署账号；gitcode 走 `commands.run(cli, …)`）、worker 环境 `environment.ts`（shim、凭据 helper） |
+| `src/client/` | Web 面板（React）；locale 键在 `locale/*.json` + `src/client/locales.ts`，两处都要加 |
+| `prompts/`、`skills/` | agent 提示词与内置 skill；GitHub 相关段落随适配平台化 |
+| `src/kv.ts` | KV 键注册表——键名字面量只能出现在这里（`tests/store.spec.ts` 强制） |
+
+**接线点**：新 Source 要同步 `tsdown.config.ts` entry、`package.json` exports、`cordis.patch.yml` insert 列表、`docs/007-architecture.md` 模块/测试表（`tests/docs.spec.ts` 强制同步）、locale 三处。
+
+**测试约定**：vitest；所有 CLI 调用 mock `Commands.run`（spy 模式见 `tests/sources.spec.ts` 的 `host()` helper）；测试不得触网。`tests/fixtures/deployment.ts` 提供 `testDeployment()`。
+
+## GitCode 适配的既有事实（省去重复考古）
+
+- 命名一经上线不可改（RFC G2）：kind `'gitcode'`；Thread 键 `gitcode:issue:<n>` / `gitcode:pull:<n>`；Trigger id 前缀 `gitcode-*`；KV 前缀 `gitcode-*`。
+- v5 形态：issue `number` 是字符串、PR `number` 是数字，**每仓独立编号**（issue 与 PR 会撞号）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，API 路径却是 `pulls/<n>`；`user.type` 恒空串（bot 无平台标记，靠 `policy.bots` 名单）；无通知 API；PR head ref 为 `refs/merge-requests/<n>/head`。
+- `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳会被服务端拒绝（**HTTP 400**，要求 `yyyy-MM-dd'T'HH:mm:ssXXX` 格式）。
+- gc 调用一律附加 `--no-interactive --no-update-check`；账号隔离用 `GC_CONFIG_DIR` wrapper 脚本（占位符方式，见第 4 条）。
+- 适配工作流：RFC 在 `rfc/`，实施计划在 `docs/superpowers/plans/`，执行 ledger 在 `.superpowers/sdd/<plan>/progress.md`。
+- CLI 侧欠账已提单：atomgit-cli/cli#641（`auth git-credential`，P2 前置）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）。
+
+## 环境要求
+
+Node ^22.19 或 ≥24，pnpm；`gc`（GitCode CLI ≥0.16.0）；`gh`（GitHub 操作）；DSH 运行时（bundle 的 `engines.dsh` 约束，本机当前未装——环境级验收受此限制）。

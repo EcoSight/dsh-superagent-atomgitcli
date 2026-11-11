@@ -1,0 +1,38 @@
+# 参考 atomgit-cli/cli 的防护配置（去掉 Go 专属 gofmt；本项目为 TypeScript，格式由 pnpm check 覆盖）
+minimum_pre_commit_version: 3.2.0
+default_stages: [pre-commit]
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+        # cordis.patch.yml 使用 Cordis 的 !!js 自定义标签（非标准 YAML），标准校验器无法解析
+        exclude: ^cordis\.patch\.yml$
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=512]
+        stages: [pre-commit, pre-push]
+      - id: detect-private-key
+        stages: [pre-commit, pre-push]
+
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (workspace, incl gitignored)
+        entry: gitleaks detect --source . --no-git --no-banner --redact=100 --verbose --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      - id: gitleaks-history
+        name: gitleaks (git history)
+        entry: gitleaks detect --source . --no-banner --redact=100 --verbose --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
