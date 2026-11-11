@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { GitcodeAccountSchema } from '../deployment.ts'
-import { validItems, type Tally } from '../infra/commands.ts'
+import { CliError, validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
 import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
@@ -29,7 +29,7 @@ const PATHS: Record<Stream, string> = { issues: 'issues', pulls: 'pulls', commen
 export const gitcodeKind: SourceKind<GitcodeConfig> = {
   kind: SOURCE,
   title: { zh: 'GitCode', en: 'GitCode' },
-  description: { zh: '智能体的 GitCode 账号；接收仓库里的 Issue、PR 与评论。', en: "The agent's GitCode account; receives the repository's Issues, pull requests and comments." },
+  description: { zh: '智能体的 GitCode 账号；接收仓库里的 Issue 与 issue 评论，以及已订阅 PR 的评论（GitCode 无仓库级 PR 评论流）。', en: "The agent's GitCode account; receives the repository's Issues and issue comments, and comments on pull requests it is subscribed to (GitCode has no repo-wide PR comment stream)." },
   schema: GitcodeConfigSchema,
   fields: [
     { key: 'repository', type: 'text', pattern: '[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+', label: { zh: '监听的仓库', en: 'Repository' },
@@ -128,9 +128,14 @@ export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promi
     try { await readStream(ctx, round, stream) }
     catch (error) { if (!stopped(ctx, round)) round.failures.push(`${stream}: ${String(error)}`) }
   }
-  // Subscribed issue and pull threads read their comments the same way; a failing read records pollError on the Thread,
-  // never on the round, so one deleted thread cannot hold the Source's health.
-  await pollEach(ctx, SOURCE, () => stopped(ctx, round), thread => pollThread(ctx, round, thread))
+  // Subscribed issue and pull threads read their comments the same way; a failing read records pollError on the Thread.
+  // A 404 is a deleted thread and stays quiet, but any other persistent failure also fails the round, so a permanently
+  // unreadable thread escalates to the Source's error health instead of keeping it ready forever.
+  await pollEach(ctx, SOURCE, () => stopped(ctx, round), thread => pollThread(ctx, round, thread)
+    .catch((error: unknown) => {
+      if (!stopped(ctx, round) && (!(error instanceof CliError) || error.code !== 404)) round.failures.push(`thread ${thread.ref.id}: ${String(error)}`)
+      throw error
+    }))
   if (round.failures.length) throw new Error(`${round.failures.length} GitCode reads failed: ${round.failures.slice(0, 3).join('; ')}`)
   ctx.report(SOURCE, { state: 'ready', detail: `next poll ≥ ${config.pollSeconds}s${round.tally.skipped ? `; ${round.tally.skipped} unreadable items skipped` : ''}`, at: round.started })
   return config.pollSeconds
