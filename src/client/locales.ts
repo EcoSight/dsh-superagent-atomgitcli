@@ -146,6 +146,7 @@ const TEXT = {
   'problemSetupFix.deployment': ['在部署设置里修正后保存，会重新检查；在 dsh-superagent 之外修复的（例如升级 git），点“重新检查”。', 'Fix it in the Deployment settings and save to check again; after a fix outside dsh-superagent, such as upgrading git, choose Check again.'],
   'problemSetupFix.gitcode': ['在设置 › 来源的 GitCode 卡片修正后保存，会重新检查；在 dsh-superagent 之外修复的（例如登录 CLI），点“重新检查”。', 'Fix it on the GitCode card of the Source settings and save to check again; after a fix outside dsh-superagent, such as signing a CLI in, choose Check again.'],
   problemSetupFeishu: ['飞书机器人检查未通过，飞书来源暂停', 'Feishu bot check failed; the Feishu Source is paused'],
+  problemSetupGitcode: ['GitCode 账号检查未通过，GitCode 来源暂停', 'GitCode account check failed; the GitCode Source is paused'],
   // Source
   labelsAdded: ['列表已更新，新增：{names}', 'List updated, added: {names}'],
   labelsCurrent: ['列表已是最新', 'List is up to date'],
@@ -550,6 +551,8 @@ const TEXT = {
   deploymentRepository: ['仓库', 'Repository'],
   deploymentAgent: ['智能体账号', 'Agent account'],
   deploymentFeishu: ['飞书机器人', 'Feishu bot'],
+  deploymentGitcode: ['GitCode 账号', 'GitCode account'],
+  deploymentGitcodeNone: ['未设置', 'Not set'],
   deploymentFeishuNone: ['未设置', 'Not set'],
   deploymentAccountsWhere: ['账号在 dsh-superagent 面板的来源设置里修改。', 'Accounts are changed in the Source settings of the dsh-superagent panel.'],
   deploymentMachine: ['本机设置', 'This machine'],

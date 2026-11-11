@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, GitcodeRepoSchema, GitcodeUserSchema, SOURCE, threadId } from '../src/sources/gitcode-trigger.ts'
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/gitcode/${name}`, import.meta.url)), 'utf8'))
@@ -42,5 +43,26 @@ describe('gitcode schemas against captured fixtures', () => {
     expect(SOURCE).toBe('gitcode')
     expect(threadId('issue', '63')).toBe('issue:63')
     expect(threadId('pull', 11)).toBe('pull:11')
+  })
+})
+
+describe('gitcode fixture hygiene', () => {
+  it('captures no personal email addresses', () => {
+    const { readdirSync } = require('node:fs') as typeof import('node:fs')
+    const dir = fileURLToPath(new URL('./fixtures/gitcode', import.meta.url))
+    // `git@host:...` ssh URLs are machine accounts, not personal data; everything else mail-shaped is.
+    const personal = (value: string): boolean =>
+      /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) && !value.startsWith('git@')
+    const walk = (value: unknown, offenders: string[]): void => {
+      if (typeof value === 'string') { if (personal(value)) offenders.push(value) }
+      else if (Array.isArray(value)) for (const item of value) walk(item, offenders)
+      else if (value && typeof value === 'object') for (const item of Object.values(value)) walk(item, offenders)
+    }
+    const offenders: string[] = []
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.json')) continue
+      walk(JSON.parse(readFileSync(join(dir, name), 'utf8')), offenders)
+    }
+    expect(offenders).toEqual([])
   })
 })

@@ -307,14 +307,17 @@ describe('gitcode channel', () => {
     await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
     expect(h.calls.length).toBe(1)
   })
-  it('routes a pull conversation to pr comment and a discussion to pr reply', async () => {
+  it('routes a pull conversation to pr comment; a discussion reply also posts a comment (v5 reply writes are unreadable)', async () => {
     const h = channelHost(() => '[]')
     await sendGitcode(h, message('pull', '11'))
     expect(h.calls[1]).toContain('pr')
     expect(h.calls[1]).toContain('comment')
+    // `pulls/<n>/discussions/<id>/comments` is POST-only on v5 and its replies appear in no GET, so a reply posted
+    // there could neither be deduplicated on retry nor received by polling. The discussion address posts a top-level
+    // comment instead, exactly like sendGithub's fallback when a review thread's root is gone.
     const reply = channelHost(() => '[]')
     await sendGitcode(reply, message('pull', '11', 'disc-1'))
-    expect(reply.calls[1]).toEqual(['pr', 'reply', '11', '--discussion', 'disc-1', '--body', 'done\n\n<!-- dsh-superagent:m1 -->',
+    expect(reply.calls[1]).toEqual(['pr', 'comment', '11', '--body', 'done\n\n<!-- dsh-superagent:m1 -->',
       '-R', 'infra-test/gctest1', '--no-interactive', '--no-update-check'])
   })
   it('answers gone only for a 404 and rethrows other failures', async () => {
@@ -399,5 +402,22 @@ describe('gitcode M1 (mock level)', () => {
     expect(h.store.threads.get('gitcode:issue:1')).toBeDefined()
     expect(h.engine.candidate(id)?.strength).toBe('explicit')
     h.store.close()
+  })
+})
+
+describe('gitcode account problem visibility', () => {
+  it('reports the account problem as a paused health while setup holds it, instead of sourceOff', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config: {} } } }))
+    const board = new HealthBoard()
+    const sources = new SourceRegistry(() => store.settings(), board)
+    sources.register(gitcodeKind)
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
+      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      ready: Promise.resolve(), configured: () => true, receive: (): 'stored' => 'stored',
+      gitcodeProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
+    await pollRound(sourceContextOf(parts, gitcodeKind))
+    expect(board.all[SOURCE]).toMatchObject({ state: 'paused', detail: 'The agent GitCode CLI does not work.' })
+    store.close()
   })
 })
