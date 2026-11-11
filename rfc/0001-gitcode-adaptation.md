@@ -258,6 +258,20 @@ A 阶段即按 B 的形态命名与拆分（§3.1 决策 2 + 模块与 github-\*
 
 Mock 级验收通过：允许名单发送者的 @ 评论经评论流入库为 Trigger（稳定 id、类型前缀线程），线程创建，准入门判定 `explicit`（`tests/gitcode.spec.ts` 末用例）。Cookbook §11 checklist 逐项核对：1–7、9–11 完成（映射表、kind 装配、翻译与自家消息抑制、scope、Channel 幂等、threadContext、policy、插件与循环、bundle 接线、测试模式）；第 8 项（执行环境变量）按计划推迟至 P2。Ticket 在面板可见与环境级冒烟需要真实 DSH host 与模型 provider（OQ9：本机未装 dsh）——已显式记录，非静默跳过。
 
+### 执行状态（2026-11-11 定稿）
+
+P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修复落地）。**P2 暂停，等待 CLI 侧交付**；atomgit-cli/cli 能力清单（全部已提单）：
+
+| # | 能力 | 阻塞的下游 |
+| --- | --- | --- |
+| [#641](https://gitcode.com/atomgit-cli/cli/issues/641) | `gc auth git-credential`（git 凭据协议） | **P2 执行层整体**（worker 推送）——暂停的主因 |
+| [#644](https://gitcode.com/atomgit-cli/cli/issues/644) | 讨论回复可读（discussions GET） | 讨论内原生回复（已降级为顶层评论，非阻塞） |
+| [#645](https://gitcode.com/atomgit-cli/cli/issues/645) | PR review 状态读取 | P2 的交付门槛与 reviewer 署名（可先降级） |
+| [#642](https://gitcode.com/atomgit-cli/cli/issues/642) | `gc api --include/--paginate/--jq/-f` | 限流优化（OQ10，非阻塞） |
+| [#643](https://gitcode.com/atomgit-cli/cli/issues/643) | `GC_CONFIG_DIR` 文档化 | 无（机制已可用） |
+
+流水线读取已确认由 `gc actions run list` 覆盖（P4 直接可用）。**依赖项交付后按各自 issue 恢复对应工作，无需重新评估优先级。**
+
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。

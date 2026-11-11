@@ -33,8 +33,9 @@
 ## 未决（移交 P2）
 
 - 行内评论的原始字段形态（找到一条真实行内评论后补夹具）。
-- `pulls/<n>/reviews` 的替代端点（若平台有 review 概念）。
+- **PR review 状态读取**：`pulls/<n>/reviews` 404、gc 只能创建 review 不能列出——已提单 [atomgit-cli/cli#645](https://gitcode.com/atomgit-cli/cli/issues/645)（P2 交付门槛与署名依赖）。
 - `collaborators` 作为保存时权限校验的具体阈值与字段选择。
+- **流水线读取已具备**（更正）：`gc actions run list` 支持按 status/event/branch/commit 过滤——P4 的 CI Trigger 直接走该命令族，无需新端点。
 
 ## 已证伪的假设（2026-11-11 终评审探针）
 
