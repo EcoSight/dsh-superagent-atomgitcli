@@ -115,7 +115,14 @@ Cookbook 原话：新 Source *"does not automatically receive a built-in skill, 
   ⑧ **无通知 API**：`/api/v5/notifications` 404，CLI 亦无对应命令（D3 维持）；
   ⑨ **`GC_CONFIG_DIR` 隔离实测通过**：空目录下 `gc auth status` 显示未登录、无回落到默认配置——机制成立，双账号实测需操作者登录第二个账号；
   ⑩ **大小写不敏感解析**：`users/Aflyingto` 解析回 `aflyingto`、`repos/Infra-Test/gctest1` 返回规范名 `infra-test/gctest1`——与 GitHub 行为一致，core 的 `sameName` 安全；
-  另：v5 issue 原始对象含 `serial`、`issue_state`、`priority` 等键（`serial` 与 `number` 的关系留 P0 映射表确认）。
+  另（**P0 定稿**，2026-11-11，夹具与映射见 `docs/gitcode-api-mapping.md` + `tests/fixtures/gitcode/`）：
+  - 裸 `since` 是 **HTTP 400 硬错误**（错误信息直接给出格式要求 `yyyy-MM-dd'T'HH:mm:ssXXX`）而非静默空列表——修正本节此前"静默返回空"的表述；带 `Z` 或编码后的 `+08:00` 均有效，查询构造仍须 `encodeURIComponent`；
+  - `pulls/<n>/reviews` 端点**不存在**（404）→ P1 不读 review 状态，P2 若需要另探替代路径；
+  - 仓库级 issue 评论流条目经 **`target.issue.number`** 携带线程归属（评论 schema 已补该可选字段）；PR 评论无仓库级端点，走 per-PR 轮询；
+  - PR `state` 枚举为 **`open`/`closed`/`merged`**（`merged` 为独立状态，非 GitHub 的 closed+merged）；
+  - 权限替代信号确认：`repos/<r>/collaborators` 返回 `access_level`（50=Owner）/`role_name`/`permissions`（GitLab 风格）→ 保存时校验采用；
+  - `serial` 恒 0 不使用；issue/PR `number` 在不同端点呈字符串/数字双形态，schema 以 union 吸收；
+  - 404 错误输出形态 `Error: HTTP 404: Issue Not Found` 可被 `commandError` 的 `HTTP (\d{3})` 正则解析。
 
 **P1 GitCode Source（照 cookbook §11 步 + checklist）**
 - 新模块（与 github-\* 同构拆分）：`src/sources/gitcode.ts`（kind、轮询循环、插件入口）、`gitcode-trigger.ts`（v5 schema + Trigger 翻译 + URL 解析）、`gitcode-channel.ts`（评论/reply 回写 + marker 幂等 + gone 判定）、`gitcode-read.ts`（threadContext、`gitcode/` 资源读取）。
@@ -250,7 +257,7 @@ A 阶段即按 B 的形态命名与拆分（§3.1 决策 2 + 模块与 github-\*
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
-2. **OQ2 权限字段** ✅ 已定论（否定）：raw v5 仓库对象无 `permissions`。剩余 P0 小项：推送权限的替代校验信号（候选：成员/角色端点、首次推送失败即暴露、或保存时只做只读校验）。
+2. **OQ2 权限字段** ✅ 已定论：raw v5 仓库对象无 `permissions`。**替代信号已确认**：`repos/<r>/collaborators` 的 `access_level`/`permissions`（P2 保存时校验采用，阈值 ≥30 Developer 可推送）。
 3. **OQ3 noreply 邮箱** ⚠️ 事实已定（user 对象无 noreply 字段、`id` 为 ObjectId 字符串），**决策待定**：署名段降级三选一（省略邮箱 / 操作者指定格式 / 砍署名段）。
 4. **OQ4 bot 识别** ✅ 已定论：评论 payload 的 `user.type` 恒为空串（机器人样本 `openLiBingCI` 亦然），无平台标记 → 靠 login 约定 + `policy.bots` 名单。
 5. **OQ5 配置隔离** ⚠️ 机制已实测（`GC_CONFIG_DIR` 空目录 = 未登录、无回落）；**剩余需操作者**：用第二个账号实际登录验证双账号。
