@@ -35,3 +35,7 @@
 - 行内评论的原始字段形态（找到一条真实行内评论后补夹具）。
 - `pulls/<n>/reviews` 的替代端点（若平台有 review 概念）。
 - `collaborators` 作为保存时权限校验的具体阈值与字段选择。
+
+## 已证伪的假设（2026-11-11 终评审探针）
+
+**PR 讨论回复是"只写"的**：`gc pr reply` POST 到 `pulls/<n>/discussions/<id>/comments`（该端点 GET 405），回复**不出现在** `pulls/<n>/comments` 列表，`pulls/<n>/discussions`、`notes` 系列端点全部 404（实测：发布一条探针回复后，32 条评论的列表中不含它，讨论组仍只有根评论；gc CLI 自身也读不回——`api/queries_pr.go:481` 无任何 GET 对应）。**已提单 [atomgit-cli/cli#644](https://gitcode.com/atomgit-cli/cli/issues/644)**。因此 dsh-superagent 的讨论回复以顶层 PR 评论降级（`sendGitcode`），讨论内回复的接收待 CLI/平台补 GET 后恢复。
