@@ -48,7 +48,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 命名一经上线不可改（RFC G2）：kind `'gitcode'`；Thread 键 `gitcode:issue:<n>` / `gitcode:pull:<n>`；Trigger id 前缀 `gitcode-*`；KV 前缀 `gitcode-*`。
 - v5 形态：issue `number` 是字符串、PR `number` 是数字，**每仓独立编号**（issue 与 PR 会撞号）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，API 路径却是 `pulls/<n>`；`user.type` 恒空串（bot 无平台标记，靠 `policy.bots` 名单）；无通知 API；PR head ref 为 `refs/merge-requests/<n>/head`。
-- `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳**静默返回空列表**。
+- `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳会被服务端拒绝（**HTTP 400**，要求 `yyyy-MM-dd'T'HH:mm:ssXXX` 格式）。
 - gc 调用一律附加 `--no-interactive --no-update-check`；账号隔离用 `GC_CONFIG_DIR` wrapper 脚本（占位符方式，见第 4 条）。
 - 适配工作流：RFC 在 `rfc/`，实施计划在 `docs/superpowers/plans/`，执行 ledger 在 `.superpowers/sdd/<plan>/progress.md`。
 - CLI 侧欠账已提单：atomgit-cli/cli#641（`auth git-credential`，P2 前置）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）。

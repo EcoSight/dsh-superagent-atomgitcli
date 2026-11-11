@@ -141,7 +141,8 @@ function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string
   vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
     reads.push(String(args[1]))
     const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
-    const route = routes[path] ?? []
+    if (!(path in routes)) throw new Error(`unmocked path: ${path}`)
+    const route = routes[path]
     const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
     if (value instanceof Error) throw value
     return JSON.stringify(value)
@@ -161,6 +162,11 @@ const commentItem = (at = future(), login = 'alice'): Record<string, unknown> =>
 const sinceOf = (h: ReturnType<typeof host>): string | undefined => h.store.get(KV.gitcode.stream('issues'))?.since
 
 
+const quiet = { observeIssues: false, observePulls: false, observeComments: false }
+const thread = (h: ReturnType<typeof host>, id: string, meta: Record<string, unknown> = {}): void => {
+  h.store.threads.save({ key: `gitcode:${id}`, ref: { source: SOURCE, id }, createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    subscriptions: ['ticket'], correlated: [], pending: [], meta })
+}
 describe('gitcode repository streams', () => {
   it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
     const h = host()
@@ -228,11 +234,6 @@ describe('gitcode repository streams', () => {
 })
 
 describe('gitcode subscribed threads', () => {
-  const thread = (h: ReturnType<typeof host>, id: string, meta: Record<string, unknown> = {}): void => {
-    h.store.threads.save({ key: `gitcode:${id}`, ref: { source: SOURCE, id }, createdAt: new Date(Date.now() - 3600_000).toISOString(),
-      subscriptions: ['ticket'], correlated: [], pending: [], meta })
-  }
-  const quiet = { observeIssues: false, observePulls: false, observeComments: false }
 
   it('delivers a subscribed issue thread\'s new comments and advances its cursor', async () => {
     const h = host(quiet)
@@ -419,5 +420,24 @@ describe('gitcode account problem visibility', () => {
     await pollRound(sourceContextOf(parts, gitcodeKind))
     expect(board.all[SOURCE]).toMatchObject({ state: 'paused', detail: 'The agent GitCode CLI does not work.' })
     store.close()
+  })
+})
+
+describe('gitcode minor fixes', () => {
+  it('reads no path of a stream that is off, and clears its cursor entry', async () => {
+    const h = host({ observeIssues: false, observePulls: true })
+    const reads = gc(h, { pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await pollRound(h.ctx)
+    expect(reads.some(read => read.includes('issues?'))).toBe(false)
+    expect(h.store.get(KV.gitcode.stream('issues'))).toBeUndefined()
+    h.store.close()
+  })
+  it('counts a persistent non-404 thread failure toward the error threshold while recording pollError', async () => {
+    const h = host(quiet)
+    thread(h, 'issue:41', { isPr: false, title: 'A', url: 'x' })
+    gc(h, { 'issues/41/comments': () => { throw new CliError('HTTP 500: boom', 500) } })
+    await expect(pollRound(h.ctx)).rejects.toThrow('GitCode reads failed')
+    expect(h.store.threads.get('gitcode:issue:41')?.meta.pollError).toContain('500')
+    h.store.close()
   })
 })
