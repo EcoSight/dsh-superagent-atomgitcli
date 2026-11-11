@@ -6,7 +6,7 @@ import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
-import { gitcodeKind, pollFailure, pollRound } from '../src/sources/gitcode.ts'
+import { apply, gitcodeKind, GitcodeConfigSchema, pollFailure, pollRound, watch } from '../src/sources/gitcode.ts'
 import { KV } from '../src/kv.ts'
 import { Store } from '../src/app/store.ts'
 import { CliError, Commands } from '../src/infra/commands.ts'
@@ -327,5 +327,62 @@ describe('gitcode channel', () => {
     expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
     expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
     expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
+  })
+})
+
+describe('gitcode kind assembly', () => {
+  it('scopes a comment to the comments row and an item to its own row', () => {
+    const config = GitcodeConfigSchema.parse({})
+    const scope = gitcodeKind.scope!
+    expect(scope({ meta: { kind: 'issue' } }, config)).toEqual({ listened: true, observed: false, row: 'issues' })
+    expect(scope({ meta: { kind: 'pull' } }, config)).toEqual({ listened: true, observed: false, row: 'pulls' })
+    expect(scope({ meta: { kind: 'issue', commentId: 99 } }, config)).toEqual({ listened: true, observed: true, row: 'comments' })
+    const observing = GitcodeConfigSchema.parse({ observeIssues: true })
+    expect(scope({ meta: { kind: 'issue' } }, observing)).toEqual({ listened: true, observed: true, row: 'issues' })
+  })
+  it('offers the three admission rows with cells following the observe switches', () => {
+    const rows = gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({}))
+    expect(rows.map(row => row.id)).toEqual(['issues', 'pulls', 'comments'])
+    expect(rows[2]).toMatchObject({ id: 'comments', cells: { listedUnaddressed: true, unlistedAddressed: true, unlistedUnaddressed: true } })
+    expect(rows[0]).toMatchObject({ cells: { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false } })
+  })
+  it('finds both threads of a number reference, and exact threads from URLs', () => {
+    expect(gitcodeKind.find!('#12')).toEqual({ threads: ['gitcode:issue:12', 'gitcode:pull:12'], terms: [] })
+    expect(gitcodeKind.find!('https://gitcode.com/infra-test/gctest1/merge_requests/12')).toEqual({ threads: ['gitcode:pull:12'], terms: [] })
+    expect(gitcodeKind.find!('unrelated')).toEqual({ threads: [], terms: [] })
+  })
+  it('names the resolved account as the cli fact', () => {
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b' } })).cli)
+      .toMatchObject({ zh: expect.stringContaining('agent-bot') })
+    expect(gitcodeKind.facts!(testDeployment())).toEqual({})
+  })
+  it('reports setupPending and reads nothing while setup has not resolved', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    const board = new HealthBoard()
+    const sources = new SourceRegistry(() => SettingsSchema.parse({ sources: { gitcode: { enabled: true, config: {} } } }), board)
+    sources.register(gitcodeKind)
+    const commands = new Commands(() => testDeployment(), {}, new AbortController().signal)
+    const read = vi.spyOn(commands, 'run')
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} }, commands, sources,
+      deployment: testDeployment(), ready: Promise.resolve(), configured: () => false, receive: (): 'stored' => 'stored' }
+    await watch(sourceContextOf(parts, gitcodeKind), new AbortController().signal)
+    expect(board.all[SOURCE]).toMatchObject({ state: 'paused', code: 'setupPending' })
+    expect(read).not.toHaveBeenCalled()
+    store.close()
+  })
+  it('registers the kind through the plugin entry and unregisters it on disposal', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    const sources = new SourceRegistry(() => SettingsSchema.parse({}), new HealthBoard())
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
+      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      ready: Promise.resolve(), configured: () => false, receive: (): 'stored' => 'stored' }
+    const disposers: (() => unknown)[] = []
+    const context = { orchestrator: { sources, context: (kind: { kind: string; health: readonly string[] }) => sourceContextOf(parts, kind) },
+      effect: (effect: () => () => unknown): (() => unknown) => { const dispose = effect(); disposers.push(dispose); return dispose } } as never
+    apply(context)
+    expect(sources.kind(SOURCE)).toBeDefined()
+    for (const dispose of disposers) await dispose()
+    expect(sources.kind(SOURCE)).toBeUndefined()
+    store.close()
   })
 })
