@@ -7,9 +7,29 @@ REPO=${GC_FIXTURE_REPO:-infra-test/gctest1}
 OUT=tests/fixtures/gitcode
 mkdir -p "$OUT"
 
+# Personal email addresses are scrubbed from every captured fixture: git history is permanent, and
+# no schema reads the email field (the ssh `git@host:...` machine account is left in place).
+scrub() {
+  node -e '
+    const fs = require("fs")
+    const scrub = (value) => {
+      if (typeof value === "string") return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) && !value.startsWith("git@") ? "" : value
+      if (Array.isArray(value)) return value.map(scrub)
+      if (value && typeof value === "object") {
+        const out = {}
+        for (const [key, item] of Object.entries(value)) out[key] = /email/i.test(key) && typeof item === "string" ? "" : scrub(item)
+        return out
+      }
+      return value
+    }
+    fs.writeFileSync(process.argv[1], JSON.stringify(scrub(JSON.parse(fs.readFileSync(process.argv[1], "utf8")))) + "\n")
+  ' "$1"
+}
+
 probe() { # probe <name> <path> — a failed probe keeps only its .err evidence (an empty .json would fail check-json)
   name=$1; path=$2
   if gc api "$path" > "$OUT/$name.json" 2> "$OUT/$name.err"; then
+    scrub "$OUT/$name.json"
     echo "ok   $name"
   else
     rm -f "$OUT/$name.json"

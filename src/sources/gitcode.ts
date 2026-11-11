@@ -116,7 +116,12 @@ const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.a
 export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promise<number> {
   const round = newRound(signal)
   const config = ctx.config<GitcodeConfig>(SOURCE)
-  if (!config || !ctx.deployment.gitcode) { ctx.report(SOURCE, health('paused', 'sourceOff')); return config?.pollSeconds ?? 60 }
+  if (!config) { ctx.report(SOURCE, health('paused', 'sourceOff')); return 60 }
+  // An enabled Source whose account failed setup stays paused with the problem's detail, never as merely off.
+  if (!ctx.deployment.gitcode) {
+    ctx.report(SOURCE, ctx.problem ? { state: 'paused', detail: ctx.problem.detail } : health('paused', 'sourceOff'))
+    return config.pollSeconds
+  }
   for (const stream of Object.keys(OBSERVED) as Stream[]) {
     if (stopped(ctx, round)) return config.pollSeconds
     if (!config[OBSERVED[stream]]) { ctx.state.set(KV.gitcode.stream(stream), undefined); continue }

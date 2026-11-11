@@ -11,15 +11,18 @@ const ListedComment = z.looseObject({ body: z.string().nullish() })
 /** True when the thread is gone: GitCode reports a missing thread as HTTP 404; other failures stay retryable. */
 const gone = (error: unknown): boolean => error instanceof CliError && (error.code === 404 || error.code === 410)
 /**
- * Sends a reply to an issue or PR conversation, or to a PR discussion when the address names one. The body carries an
- * HTML marker of the message id; a retry first lists the thread's comments and reports `sent` without posting again
- * when its marker is already there, so Outbox retries never duplicate a reply.
+ * Sends a reply to an issue or PR conversation. A PR discussion address also posts a top-level PR comment, not
+ * `gc pr reply`: v5's `pulls/<n>/discussions/<id>/comments` is POST-only and its replies appear in no GET, so a reply
+ * posted there could neither be deduplicated on retry nor received by polling (same fallback sendGithub uses when a
+ * review thread's root is gone). The body carries an HTML marker of the message id; a retry first lists the thread's
+ * comments and reports `sent` without posting again when its marker is already there, so Outbox retries never
+ * duplicate a reply.
  */
 export async function sendGitcode(host: Pick<SourceContext, 'commands'>, message: OutboundMessage): Promise<'sent' | 'gone'> {
   const { commands } = host
   const account = commands.deployment.gitcode
   if (!account) throw new Error('The GitCode Source has no resolved account')
-  const { kind, number, discussionId } = message.channel.address as Record<string, string | undefined>
+  const { kind, number } = message.channel.address as Record<string, string | undefined>
   if (!number || (kind !== 'issue' && kind !== 'pull')) throw new Error('Missing GitCode reply target')
   const flags = ['--no-interactive', '--no-update-check']
   try {
@@ -29,9 +32,7 @@ export async function sendGitcode(host: Pick<SourceContext, 'commands'>, message
     if (listed.some(comment => (comment.body ?? '').includes(marker))) return 'sent'
     const body = `${message.text}\n\n${marker}`
     const post: string[] = kind === 'pull'
-      ? discussionId
-        ? ['pr', 'reply', number, '--discussion', discussionId, '--body', body]
-        : ['pr', 'comment', number, '--body', body]
+      ? ['pr', 'comment', number, '--body', body]
       : ['issue', 'comment', number, '--body', body]
     await commands.run(account.cli, [...post, '-R', account.repository, ...flags])
     return 'sent'

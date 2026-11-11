@@ -150,3 +150,27 @@ it('ends a restart that never stopped answering after half a minute, and reads t
   await advance(2_000)
   expect(reads()).toBe(ended + 1)
 })
+
+it('shows the GitCode account and its setup problem on the Deployment page', async () => {
+  let container = document.createElement('div')
+  let root = createRoot(container)
+  onTestFinished(() => { act(() => { root.unmount() }); container.remove() })
+  const render = async () => {
+    act(() => { root.unmount() }); container.remove()
+    container = document.createElement('div'); document.body.append(container)
+    root = createRoot(container)
+    const form = server.form
+    await act(async () => { root.render(<PluginConfig t={translator(zh)} view="page" form={form && { state: form.getSnapshot(),
+      mutate: form.mutate }} />) })
+    await settle()
+  }
+  server.form = fakeForm().form
+  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: { login: 'gc-agent', repository: 'infra-test/gctest1' } } }
+  await render()
+  expect(text()).toContain('GitCode 账号')
+  expect(text()).toContain('@gc-agent')
+  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: null },
+    gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }) }
+  await render()
+  expect(text()).toContain('智能体的 GitCode CLI 不可用')
+})
