@@ -254,6 +254,10 @@ A 阶段即按 B 的形态命名与拆分（§3.1 决策 2 + 模块与 github-\*
 | M4 | P4 CI（可选） | 默认分支流水线失败/恢复产生 Trigger 与面板 facts |
 | M5 | Phase B 启动 | adapter 接口在两实现下成立，GitHub 路径回归绿 |
 
+### M1 状态（2026-11-11，P1 完成）
+
+Mock 级验收通过：允许名单发送者的 @ 评论经评论流入库为 Trigger（稳定 id、类型前缀线程），线程创建，准入门判定 `explicit`（`tests/gitcode.spec.ts` 末用例）。Cookbook §11 checklist 逐项核对：1–7、9–11 完成（映射表、kind 装配、翻译与自家消息抑制、scope、Channel 幂等、threadContext、policy、插件与循环、bundle 接线、测试模式）；第 8 项（执行环境变量）按计划推迟至 P2。Ticket 在面板可见与环境级冒烟需要真实 DSH host 与模型 provider（OQ9：本机未装 dsh）——已显式记录，非静默跳过。
+
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
