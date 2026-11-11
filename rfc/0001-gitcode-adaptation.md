@@ -265,7 +265,7 @@ Mock 级验收通过：允许名单发送者的 @ 评论经评论流入库为 Tr
 3. **OQ3 noreply 邮箱** ⚠️ 事实已定（user 对象无 noreply 字段、`id` 为 ObjectId 字符串），**决策待定**：署名段降级三选一（省略邮箱 / 操作者指定格式 / 砍署名段）。
 4. **OQ4 bot 识别** ✅ 已定论：评论 payload 的 `user.type` 恒为空串（机器人样本 `openLiBingCI` 亦然），无平台标记 → 靠 login 约定 + `policy.bots` 名单。
 5. **OQ5 配置隔离** ⚠️ 机制已实测（`GC_CONFIG_DIR` 空目录 = 未登录、无回落）；**剩余需操作者**：用第二个账号实际登录验证双账号。
-6. **OQ6 行内评论结构** ✅ 已定论：`discussion_id` 为回复分组键，`diff_file`/`diff_position` 标行内位置，`resolved` 对应 `gc pr comment resolve`。
+6. **OQ6 行内评论结构** ⚠️ **已证伪一半**（终评审探针）：`discussion_id` 分组与 `diff_file`/`diff_position`/`resolved` 字段属实，但**讨论回复是只写的**——`gc pr reply` 的 POST 端点无 GET 对应、回复不在任何列表里（[atomgit-cli/cli#644](https://gitcode.com/atomgit-cli/cli/issues/644)）。P1 已降级：讨论回复走顶层 PR 评论（幂等+可接收）；讨论内回复的接收待 CLI 补 GET。
 7. **OQ7 bundle 形态**（决策）：github-watch 保留代码但 disabled 的处理是否认可（vs 物理删除）？
 8. **OQ8 CI 优先级**（决策）：P4 流水线触发是否进入首批范围？
 9. **OQ9 验收环境** ⚠️ 部分事实已定：**本机未安装 dsh**（`dsh: command not found`）→ M1–M3 冒烟需要环境搭建（DSH host + 模型 provider + 智能体账号）。**需操作者回答**：是否已有可用环境，或按降级 mock 验收推进？
