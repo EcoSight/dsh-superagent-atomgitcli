@@ -5,8 +5,9 @@ import { validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
 import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
+import type { Thread, Trigger } from '../core/index.ts'
 import { health, type Health, type SourceContext } from './host.ts'
-import { cursorAt, POLL_HORIZON_MS } from './poll.ts'
+import { cursorAt, pollThreads as pollEach, POLL_HORIZON_MS } from './poll.ts'
 import type { SourceKind } from './kind.ts'
 
 const GitcodeConfigSchema = GitcodeAccountSchema.extend({
@@ -63,6 +64,9 @@ export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promi
     try { await readStream(ctx, round, stream) }
     catch (error) { if (!stopped(ctx, round)) round.failures.push(`${stream}: ${String(error)}`) }
   }
+  // Subscribed issue and pull threads read their comments the same way; a failing read records pollError on the Thread,
+  // never on the round, so one deleted thread cannot hold the Source's health.
+  await pollEach(ctx, SOURCE, () => stopped(ctx, round), thread => pollThread(ctx, round, thread))
   if (round.failures.length) throw new Error(`${round.failures.length} GitCode reads failed: ${round.failures.slice(0, 3).join('; ')}`)
   ctx.report(SOURCE, { state: 'ready', detail: `next poll ≥ ${config.pollSeconds}s${round.tally.skipped ? `; ${round.tally.skipped} unreadable items skipped` : ''}`, at: round.started })
   return config.pollSeconds
@@ -76,14 +80,7 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
   const started: Record<string, string> = { ...stored?.started, [stream]: stored?.started?.[stream] ?? round.started }
   const horizon = Math.floor((Date.parse(round.started) - POLL_HORIZON_MS) / 3_600_000) * 3_600_000
   const since = new Date(Math.max(Date.parse(stored?.since ?? round.started), horizon)).toISOString()
-  const items: Record<string, unknown>[] = []
-  for (let page = 1; ; page++) {
-    const query = `repos/${account.repository}/${PATHS[stream]}?state=all&sort=updated&direction=desc&per_page=100&page=${page}&since=${encodeURIComponent(since)}`
-    const listed = z.array(z.record(z.string(), z.unknown())).parse(JSON.parse(await gcApi(ctx, query, round.signal)))
-    items.push(...listed)
-    // A short page ends the walk; so does a page whose oldest item predates the cursor, since descending order follows.
-    if (listed.length < 100 || Date.parse(String(listed.at(-1)?.updated_at ?? '')) < Date.parse(since)) break
-  }
+  const items = await fetchPages(ctx, round, PATHS[stream], since)
   const { login: agent } = account
   for (const item of items.reverse()) {
     if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
@@ -99,8 +96,60 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
   ctx.state.set(name, { since: Date.parse(moved) > Date.parse(since) ? moved : since, started })
 }
 
+/** Pages a list endpoint newest-first (descending order is verified) with a server-side `since` filter, stopping at a short page or an item predating the cursor. */
+async function fetchPages(ctx: SourceContext, round: Round, path: string, since: string): Promise<Record<string, unknown>[]> {
+  const repository = ctx.deployment.gitcode!.repository
+  const items: Record<string, unknown>[] = []
+  for (let page = 1; ; page++) {
+    const query = `repos/${repository}/${path}?state=all&sort=updated&direction=desc&per_page=100&page=${page}&since=${encodeURIComponent(since)}`
+    const listed = z.array(z.record(z.string(), z.unknown())).parse(JSON.parse(await gcApi(ctx, query, round.signal)))
+    items.push(...listed)
+    // A short page ends the walk; so does a page whose oldest item predates the cursor, since descending order follows.
+    if (listed.length < 100 || Date.parse(String(listed.at(-1)?.updated_at ?? '')) < Date.parse(since)) break
+  }
+  return items
+}
+
+/** Names a thread for the panel after its issue or pull detail; ignores absent threads like every other describe. */
+function nameThread(ctx: SourceContext, id: string, number: string, title: string): void {
+  ctx.threads.patch(`gitcode:${id}`, { title })
+  ctx.threads.describe(`gitcode:${id}`, { label: `#${number} ${title}`, facts: { number: { value: `#${number}` } } })
+}
+
+/** Reads a subscribed issue or pull thread: repairs its metadata once, then takes in comments newer than its cursor. */
+async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Promise<void> {
+  const id = thread.ref.id
+  const kind = id.startsWith('issue:') ? 'issue' : id.startsWith('pull:') ? 'pull' : undefined
+  const number = kind ? id.slice(kind.length + 1) : ''
+  if (!kind || !number) throw new Error(`Subscribed thread has no GitCode issue or pull number: ${id}`)
+  if (typeof thread.meta.isPr !== 'boolean' || typeof thread.meta.title !== 'string') {
+    if (kind === 'issue') {
+      const issue = GitcodeIssueSchema.parse(JSON.parse(await gcApi(ctx, `repos/${ctx.deployment.gitcode!.repository}/issues/${number}`, round.signal)))
+      ctx.threads.patch(thread.key, { number: String(issue.number), isPr: false, url: issue.html_url, title: issue.title })
+      nameThread(ctx, id, String(issue.number), issue.title)
+    } else {
+      const pull = GitcodePullSchema.parse(JSON.parse(await gcApi(ctx, `repos/${ctx.deployment.gitcode!.repository}/pulls/${number}`, round.signal)))
+      ctx.threads.patch(thread.key, { number: String(pull.number), isPr: true, url: pull.html_url, title: pull.title })
+      nameThread(ctx, id, String(pull.number), pull.title)
+    }
+  }
+  const checkpoint = KV.gitcode.cursor(id)
+  const since = ctx.state.get(checkpoint) ?? thread.createdAt
+  const agent = ctx.deployment.gitcode!.login
+  const items = (await fetchPages(ctx, round, `${kind === 'issue' ? 'issues' : 'pulls'}/${number}/comments`, since)).reverse()
+  for (const item of items) {
+    if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
+    if (!(Date.parse(String(item.updated_at ?? item.created_at ?? '')) >= Date.parse(since))) continue
+    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) continue
+    const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
+    const trigger = comment ? commentTrigger(comment, { kind, number }, agent) : undefined
+    if (trigger?.text) await ctx.receive(trigger)
+  }
+  ctx.state.set(checkpoint, cursorAt(round.started))
+}
+
 /** Translates one stream item into a Trigger, or undefined for an unreadable item or one without thread routing. */
-function translate(stream: Stream, item: Record<string, unknown>, agent: string, round: Round): import('../core/index.ts').Trigger | undefined {
+function translate(stream: Stream, item: Record<string, unknown>, agent: string, round: Round): Trigger | undefined {
   if (stream === 'issues') {
     const [issue] = validItems(GitcodeIssueSchema, [item], round.tally)
     return issue ? issueTrigger(issue, agent) : undefined
