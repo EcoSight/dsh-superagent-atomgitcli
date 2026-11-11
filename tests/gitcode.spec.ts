@@ -1,0 +1,443 @@
+/** GitCode Source: Trigger translation, polling, channel, and kind. */
+import { describe, expect, it, vi } from 'vitest'
+import { Engine, key, type Assessor, type Executor, type OutboundMessage, type Trigger } from '../src/core/index.ts'
+import { gitcodeLink, sendGitcode } from '../src/sources/gitcode-channel.ts'
+import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
+import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
+import { SourceRegistry } from '../src/sources/registry.ts'
+import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
+import { apply, gitcodeKind, GitcodeConfigSchema, pollFailure, pollRound, watch } from '../src/sources/gitcode.ts'
+import { KV } from '../src/kv.ts'
+import { Store } from '../src/app/store.ts'
+import { CliError, Commands } from '../src/infra/commands.ts'
+import { HealthBoard } from '../src/infra/health.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { testDeployment, testMachine } from './fixtures/deployment.ts'
+import { SOURCE, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodePage, issueTrigger, mentions, pullTrigger, threadId,
+  type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
+
+const REPO = 'infra-test/gctest1'
+const agent = 'agent-bot'
+const issue = (fields: Partial<GitcodeIssue> = {}): GitcodeIssue => ({ id: 1, number: '15', title: 'Fix the leak', state: 'open',
+  body: '@agent-bot please fix', user: { login: 'alice' }, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z',
+  html_url: `https://gitcode.com/${REPO}/issues/15`, ...fields })
+const pull = (fields: Partial<GitcodePull> = {}): GitcodePull => ({ id: 2, number: '15', title: 'Fix', state: 'open', body: '',
+  user: { login: 'bob' }, created_at: '2026-11-01T11:00:00Z', updated_at: '2026-11-01T11:00:00Z',
+  html_url: `https://gitcode.com/${REPO}/merge_requests/15`, head: { ref: 'agent/t-1', sha: 'abc' }, base: { ref: 'main' }, ...fields })
+const comment = (fields: Partial<GitcodeComment> = {}): GitcodeComment => ({ id: 99, body: '@agent-bot look at this',
+  user: { login: 'alice' }, created_at: '2026-11-02T12:00:00Z', updated_at: '2026-11-02T12:00:00Z', ...fields })
+
+describe('gitcode trigger translation', () => {
+  it('builds an issue trigger with a stable id, a type-prefixed thread, and mention strength', () => {
+    const trigger = issueTrigger(issue(), agent)
+    expect(trigger.id).toBe(key('gitcode-issue', '15'))
+    expect(trigger.source).toBe(SOURCE)
+    expect(trigger.threads).toEqual([{ source: SOURCE, id: 'issue:15' }])
+    expect(trigger.actor).toEqual({ source: SOURCE, id: 'alice' })
+    expect(trigger.human).toBe(true)
+    expect(trigger.addressed).toBe('mention')
+    expect(trigger.text).toContain('Fix the leak')
+    expect(trigger.channel).toEqual({ source: SOURCE, thread: 'gitcode:issue:15', address: { kind: 'issue', number: '15' } })
+    expect(trigger.url).toBe(`https://gitcode.com/${REPO}/issues/15`)
+    expect(trigger.meta).toMatchObject({ kind: 'issue', number: '15', title: 'Fix the leak' })
+  })
+  it('gives a pull request of the same number a distinct thread, and records its author', () => {
+    const trigger = pullTrigger(pull(), agent)
+    expect(trigger.threads).toEqual([{ source: SOURCE, id: 'pull:15' }])
+    expect(trigger.channel?.address).toEqual({ kind: 'pull', number: '15' })
+    expect(trigger.meta).toMatchObject({ kind: 'pull', number: '15', prAuthor: 'bob' })
+    expect(trigger.human).toBe(true)
+  })
+  it('versions a comment trigger by updated_at so an edit is a new event', () => {
+    const first = commentTrigger(comment(), { kind: 'issue', number: '15' }, agent)
+    const edited = commentTrigger(comment({ updated_at: '2026-11-02T13:00:00Z' }), { kind: 'issue', number: '15' }, agent)
+    expect(first.id).toBe(key('gitcode-comment', '99', '2026-11-02T12:00:00Z'))
+    expect(edited.id).not.toBe(first.id)
+    expect(first.threads).toEqual([{ source: SOURCE, id: 'issue:15' }])
+    expect(first.meta).toMatchObject({ kind: 'issue', number: '15', commentId: 99 })
+  })
+  it('marks a sender as non-human only when it is the agent account, case-insensitively', () => {
+    expect(commentTrigger(comment({ user: { login: 'AGENT-Bot' } }), { kind: 'issue', number: '15' }, agent).human).toBe(false)
+    expect(commentTrigger(comment({ user: { login: 'bob' } }), { kind: 'issue', number: '15' }, agent).human).toBe(true)
+  })
+  it('renders an inline comment place header and discussion routing metadata', () => {
+    const trigger = commentTrigger(comment({ diff_file: 'src/leak.ts', diff_position: 42, discussion_id: 'disc-1' }), { kind: 'pull', number: '15' }, agent)
+    expect(trigger.text.startsWith('src/leak.ts:42')).toBe(true)
+    expect(trigger.meta).toMatchObject({ kind: 'pull', number: '15', discussionId: 'disc-1', path: 'src/leak.ts', line: 42 })
+  })
+  it('matches mentions case-insensitively but not inside longer logins', () => {
+    expect(mentions('hey @Agent-Bot!', agent)).toBe(true)
+    expect(mentions('hey @agent-bot-2!', agent)).toBe(false)
+    expect(mentions('plain text', agent)).toBe(false)
+  })
+  it('parses issue and pull addresses from web and API URLs of the watched repository only', () => {
+    expect(gitcodeAddress(`https://gitcode.com/${REPO}/merge_requests/15`, REPO)).toEqual({ kind: 'pull', number: '15' })
+    expect(gitcodeAddress(`https://api.gitcode.com/api/v5/repos/${REPO}/issues/15`, REPO)).toEqual({ kind: 'issue', number: '15' })
+    expect(gitcodeAddress(`https://gitcode.com/${REPO}/pulls/15`, REPO)).toEqual({ kind: 'pull', number: '15' })
+    expect(gitcodeAddress(`https://gitcode.com/${REPO}/issues/15`, 'other/repo')).toBeUndefined()
+    expect(gitcodeAddress('https://gitcode.com/explore', REPO)).toBeUndefined()
+  })
+  it('routes a reply to a pull discussion through the discussion id', () => {
+    const channel = gitcodeChannel('pull', 15, 'disc-1')
+    expect(channel.thread).toBe('gitcode:pull:15')
+    expect(channel.address).toEqual({ kind: 'pull', number: '15', discussionId: 'disc-1' })
+  })
+  it('links threads through the web URL forms', () => {
+    expect(gitcodePage(REPO, 'issue', 15)).toBe(`https://gitcode.com/${REPO}/issues/15`)
+    expect(gitcodePage(REPO, 'pull', 15)).toBe(`https://gitcode.com/${REPO}/merge_requests/15`)
+    expect(threadId('issue', '15')).toBe('issue:15')
+  })
+})
+
+describe('gitcode account resolution', () => {
+  const machine = testMachine()
+  const probeOf = (login: string, fullName: string) => async (argv: string[]) =>
+    argv[2] === 'user' ? JSON.stringify({ login }) : JSON.stringify({ full_name: fullName })
+  it('stays undefined while the source is unconfigured', async () => {
+    expect(await resolveGitcodeAccount(machine, {}, probeOf('x', 'y'))).toBeUndefined()
+    expect(await resolveGitcodeAccount(machine, { repository: 'a/b' }, probeOf('x', 'y'))).toBeUndefined()
+    expect(await resolveGitcodeAccount(machine, { cli: '/bin/sh' }, probeOf('x', 'y'))).toBeUndefined()
+  })
+  it('resolves the login and the canonical repository name', async () => {
+    expect(await resolveGitcodeAccount(machine, { repository: 'Infra-Test/gctest1', cli: '/bin/sh' }, probeOf('agent-bot', 'infra-test/gctest1')))
+      .toEqual({ cli: '/bin/sh', login: 'agent-bot', repository: 'infra-test/gctest1' })
+  })
+  it('throws a setup error placed on the gitcode source when its CLI or account fails', async () => {
+    const failing = async (): Promise<string> => { throw new Error('nope') }
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, failing)).rejects.toMatchObject({ place: 'gitcode' })
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('', 'a/b'))).rejects.toMatchObject({ place: 'gitcode' })
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('agent-bot', ''))).rejects.toMatchObject({ place: 'gitcode' })
+  })
+  it('registers its setup fields and the optional deployment account', () => {
+    expect(SETUP_FIELDS.gitcode).toEqual(['repository', 'cli'])
+    expect(testDeployment({ gitcode: { cli: '/bin/sh', login: 'agent-bot', repository: 'a/b' } }).gitcode?.login).toBe('agent-bot')
+    expect(testDeployment().gitcode).toBeUndefined()
+  })
+})
+function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
+  const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+  store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config } },
+    policy: { sources: { gitcode: { allowed: [{ id: 'alice' }] } } } }))
+  const board = new HealthBoard()
+  const sources = new SourceRegistry(() => store.settings(), board)
+  sources.register(gitcodeKind)
+  const assessor: Assessor = { request: vi.fn(async () => {}) }
+  const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+  const outbox = { send: (): void => {}, status: () => undefined, withdraw: (): void => {} }
+  const engine = new Engine({ repo: store, scope: sources, policy: () => settingsPolicy(store.settings(), sources), assessor, executor, outbox })
+  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+  const commands = new Commands(() => deployment, {}, new AbortController().signal)
+  const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
+  const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
+    deployment, ready: Promise.resolve(), configured: () => true, receive }
+  return { store, engine, commands, receive, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
+}
+/** Mocks the gc CLI: routes map a path (without the repos/<owner>/<repo>/ prefix and query) to its JSON answer or a throwing function. */
+function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
+  const reads: string[] = []
+  vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
+  vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+    reads.push(String(args[1]))
+    const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+    if (!(path in routes)) throw new Error(`unmocked path: ${path}`)
+    const route = routes[path]
+    const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
+    if (value instanceof Error) throw value
+    return JSON.stringify(value)
+  })
+  return reads
+}
+/** A timestamp safely after the round starts, so the switch-on freshness rule keeps the item. */
+const future = (): string => new Date(Date.now() + 60_000).toISOString()
+const issueItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 1, number: '15', title: 'Fix the leak', state: 'open',
+  body: 'please fix', user: { login }, created_at: at, updated_at: at,
+  html_url: 'https://gitcode.com/infra-test/gctest1/issues/15' })
+const pullItem = (at = future(), login = 'bob'): Record<string, unknown> => ({ id: 2, number: 15, title: 'Fix', state: 'open', body: '',
+  user: { login }, created_at: at, updated_at: at,
+  html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' })
+const commentItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 99, body: 'look at this',
+  user: { login }, created_at: at, updated_at: at, target: { issue: { id: 1, title: 'T', number: 1 } } })
+const sinceOf = (h: ReturnType<typeof host>): string | undefined => h.store.get(KV.gitcode.stream('issues'))?.since
+
+
+const quiet = { observeIssues: false, observePulls: false, observeComments: false }
+const thread = (h: ReturnType<typeof host>, id: string, meta: Record<string, unknown> = {}): void => {
+  h.store.threads.save({ key: `gitcode:${id}`, ref: { source: SOURCE, id }, createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    subscriptions: ['ticket'], correlated: [], pending: [], meta })
+}
+describe('gitcode repository streams', () => {
+  it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
+    const h = host()
+    const stamp = future()
+    gc(h, { issues: [issueItem(stamp)], pulls: [pullItem(stamp)], 'issues/comments': [commentItem(stamp)] })
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    expect(h.store.triggers.get(key('gitcode-pull', '15'))).toBeDefined()
+    expect(h.store.triggers.get(key('gitcode-comment', '99', stamp))).toBeDefined()
+    expect(sinceOf(h)).toBeDefined()
+    await pollRound(h.ctx)
+    expect(await h.receive.mock.results.at(-1)!.value).toBe('duplicate')
+    h.store.close()
+  })
+  it('sends a timezone-aware, URL-encoded since filter on every stream query', async () => {
+    const h = host()
+    const reads = gc(h, { issues: [], pulls: [], 'issues/comments': [] })
+    await pollRound(h.ctx)
+    const queries = reads.filter(read => read.includes('direction=desc'))
+    expect(queries.length).toBeGreaterThan(0)
+    for (const query of queries) expect(query).toMatch(/since=\d{4}-\d{2}-\d{2}T\d{2}%3A\d{2}%3A\d{2}\.\d{3}Z/)
+    h.store.close()
+  })
+  it('skips the agent account\'s own items, whatever their case', async () => {
+    const h = host()
+    gc(h, { issues: [issueItem(future(), 'AGENT-Bot')], pulls: [pullItem(future(), 'agent-BOT')], 'issues/comments': [commentItem(future(), 'Agent-Bot')] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    h.store.close()
+  })
+  it('skips unreadable items without failing the round', async () => {
+    const h = host()
+    gc(h, { issues: [{ id: 'broken' }, issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    expect(sinceOf(h)).toBeDefined()
+    h.store.close()
+  })
+  it('reads no stream and moves no cursor while the round is stopped', async () => {
+    const h = host()
+    const reads = gc(h, { issues: [issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    const controller = new AbortController()
+    controller.abort()
+    await pollRound(h.ctx, controller.signal)
+    expect(reads).toEqual([])
+    expect(sinceOf(h)).toBeUndefined()
+    h.store.close()
+  })
+  it('keeps a cursor when a round fails mid-stream, and a replay after the failure stores nothing twice', async () => {
+    const h = host()
+    let pages = 0
+    gc(h, { issues: () => { if (++pages > 1) throw new Error('page 2 exploded'); return new Array(100).fill(issueItem()) },
+      pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await expect(pollRound(h.ctx)).rejects.toThrow('GitCode')
+    expect(sinceOf(h)).toBeUndefined()
+    vi.spyOn(h.commands, 'run').mockImplementation(async () => JSON.stringify([issueItem()]))
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    h.store.close()
+  })
+  it('reports an error health only once the failure threshold is reached', () => {
+    expect(pollFailure(2, 3, new Error('network'))).toBeUndefined()
+    expect(pollFailure(3, 3, new Error('network'))).toMatchObject({ state: 'error', code: 'pollFailures' })
+  })
+})
+
+describe('gitcode subscribed threads', () => {
+
+  it('delivers a subscribed issue thread\'s new comments and advances its cursor', async () => {
+    const h = host(quiet)
+    thread(h, 'issue:30', { isPr: false, title: 'Known', url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
+    const stamp = future()
+    gc(h, { 'issues/30/comments': [commentItem(stamp)] })
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-comment', '99', stamp))).toBeDefined()
+    expect(h.store.get(KV.gitcode.cursor('issue:30'))).toBeDefined()
+    h.store.close()
+  })
+  it('repairs a pull thread\'s metadata once, then reads its comments', async () => {
+    const h = host(quiet)
+    thread(h, 'pull:11')
+    const stamp = future()
+    gc(h, { 'pulls/11': { ...pullItem(stamp), number: 11, html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' },
+      'pulls/11/comments': [commentItem(stamp)] })
+    await pollRound(h.ctx)
+    expect(h.store.threads.get('gitcode:pull:11')?.meta).toMatchObject({ isPr: true, title: 'Fix', number: '11' })
+    expect(h.store.triggers.get(key('gitcode-comment', '99', stamp))).toBeDefined()
+    h.store.close()
+  })
+  it('records a thread read failure as pollError without failing the round', async () => {
+    const h = host(quiet)
+    thread(h, 'issue:31', { isPr: false, title: 'Known', url: 'x' })
+    gc(h, { 'issues/31/comments': () => { throw new CliError('Issue Not Found (404)', 404) } })
+    await expect(pollRound(h.ctx)).resolves.toBeGreaterThanOrEqual(60)
+    expect(h.store.threads.get('gitcode:issue:31')?.meta.pollError).toContain('404')
+    h.store.close()
+  })
+  it('stops cleanly between threads when the round is aborted', async () => {
+    const h = host(quiet)
+    thread(h, 'issue:30', { isPr: false, title: 'A', url: 'x' })
+    thread(h, 'issue:32', { isPr: false, title: 'B', url: 'x' })
+    const controller = new AbortController()
+    const reads = gc(h, { 'issues/30/comments': () => { controller.abort(); return [commentItem()] },
+      'issues/32/comments': [commentItem()] })
+    await pollRound(h.ctx, controller.signal)
+    expect(reads.some(read => read.includes('issues/32/comments'))).toBe(false)
+    h.store.close()
+  })
+})
+
+describe('gitcode channel', () => {
+  /** A Commands instance bound to a GitCode account, recording every argv it runs. */
+  function channelHost(answer: () => string) {
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+    const commands = new Commands(() => deployment, {}, new AbortController().signal)
+    const calls: string[][] = []
+    vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+      calls.push(args)
+      const value = answer()
+      if (value.startsWith('!')) throw new CliError(value.slice(1), Number(/(\d{3})/.exec(value)?.[1] ?? 0))
+      return value
+    })
+    return { commands, calls }
+  }
+  const message = (kind: 'issue' | 'pull', number: string, discussionId?: string): OutboundMessage =>
+    ({ id: 'm1', channel: gitcodeChannel(kind, number, discussionId), text: 'done', kind: 'reply', ticketId: 't1' })
+
+  it('posts an issue comment once, with the idempotency marker in the body', async () => {
+    const h = channelHost(() => '[]')
+    await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
+    expect(h.calls[0]).toEqual(['issue', 'comments', '30', '-R', 'infra-test/gctest1', '--json', '--no-interactive', '--no-update-check'])
+    expect(h.calls[1]).toContain('issue')
+    expect(h.calls[1]).toContain('comment')
+    expect(h.calls[1]).toContain('done\n\n<!-- dsh-superagent:m1 -->')
+    expect(h.calls.length).toBe(2)
+  })
+  it('reports sent without posting again when a retry finds its marker', async () => {
+    const h = channelHost(() => JSON.stringify([{ body: 'done\n\n<!-- dsh-superagent:m1 -->' }]))
+    await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
+    expect(h.calls.length).toBe(1)
+  })
+  it('routes a pull conversation to pr comment; a discussion reply also posts a comment (v5 reply writes are unreadable)', async () => {
+    const h = channelHost(() => '[]')
+    await sendGitcode(h, message('pull', '11'))
+    expect(h.calls[1]).toContain('pr')
+    expect(h.calls[1]).toContain('comment')
+    // `pulls/<n>/discussions/<id>/comments` is POST-only on v5 and its replies appear in no GET, so a reply posted
+    // there could neither be deduplicated on retry nor received by polling. The discussion address posts a top-level
+    // comment instead, exactly like sendGithub's fallback when a review thread's root is gone.
+    const reply = channelHost(() => '[]')
+    await sendGitcode(reply, message('pull', '11', 'disc-1'))
+    expect(reply.calls[1]).toEqual(['pr', 'comment', '11', '--body', 'done\n\n<!-- dsh-superagent:m1 -->',
+      '-R', 'infra-test/gctest1', '--no-interactive', '--no-update-check'])
+  })
+  it('answers gone only for a 404 and rethrows other failures', async () => {
+    const gone = channelHost(() => '!404 Issue Not Found')
+    await expect(sendGitcode(gone, message('issue', '31'))).resolves.toBe('gone')
+    const broken = channelHost(() => '!500 Server Error')
+    await expect(sendGitcode(broken, message('issue', '31'))).rejects.toThrow('500')
+  })
+  it('links threads through the GitCode repository, and names review discussions', () => {
+    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }
+    expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
+    expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
+    expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
+  })
+})
+
+describe('gitcode kind assembly', () => {
+  it('scopes a comment to the comments row and an item to its own row', () => {
+    const config = GitcodeConfigSchema.parse({})
+    const scope = gitcodeKind.scope!
+    expect(scope({ meta: { kind: 'issue' } }, config)).toEqual({ listened: true, observed: false, row: 'issues' })
+    expect(scope({ meta: { kind: 'pull' } }, config)).toEqual({ listened: true, observed: false, row: 'pulls' })
+    expect(scope({ meta: { kind: 'issue', commentId: 99 } }, config)).toEqual({ listened: true, observed: true, row: 'comments' })
+    const observing = GitcodeConfigSchema.parse({ observeIssues: true })
+    expect(scope({ meta: { kind: 'issue' } }, observing)).toEqual({ listened: true, observed: true, row: 'issues' })
+  })
+  it('offers the three admission rows with cells following the observe switches', () => {
+    const rows = gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({}))
+    expect(rows.map(row => row.id)).toEqual(['issues', 'pulls', 'comments'])
+    expect(rows[2]).toMatchObject({ id: 'comments', cells: { listedUnaddressed: true, unlistedAddressed: true, unlistedUnaddressed: true } })
+    expect(rows[0]).toMatchObject({ cells: { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false } })
+  })
+  it('finds both threads of a number reference, and exact threads from URLs', () => {
+    expect(gitcodeKind.find!('#12')).toEqual({ threads: ['gitcode:issue:12', 'gitcode:pull:12'], terms: [] })
+    expect(gitcodeKind.find!('https://gitcode.com/infra-test/gctest1/merge_requests/12')).toEqual({ threads: ['gitcode:pull:12'], terms: [] })
+    expect(gitcodeKind.find!('unrelated')).toEqual({ threads: [], terms: [] })
+  })
+  it('names the resolved account as the cli fact', () => {
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b' } })).cli)
+      .toMatchObject({ zh: expect.stringContaining('agent-bot') })
+    expect(gitcodeKind.facts!(testDeployment())).toEqual({})
+  })
+  it('reports setupPending and reads nothing while setup has not resolved', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    const board = new HealthBoard()
+    const sources = new SourceRegistry(() => SettingsSchema.parse({ sources: { gitcode: { enabled: true, config: {} } } }), board)
+    sources.register(gitcodeKind)
+    const commands = new Commands(() => testDeployment(), {}, new AbortController().signal)
+    const read = vi.spyOn(commands, 'run')
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} }, commands, sources,
+      deployment: testDeployment(), ready: Promise.resolve(), configured: () => false, receive: (): 'stored' => 'stored' }
+    await watch(sourceContextOf(parts, gitcodeKind), new AbortController().signal)
+    expect(board.all[SOURCE]).toMatchObject({ state: 'paused', code: 'setupPending' })
+    expect(read).not.toHaveBeenCalled()
+    store.close()
+  })
+  it('registers the kind through the plugin entry and unregisters it on disposal', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    const sources = new SourceRegistry(() => SettingsSchema.parse({}), new HealthBoard())
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
+      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      ready: Promise.resolve(), configured: () => false, receive: (): 'stored' => 'stored' }
+    const disposers: (() => unknown)[] = []
+    const context = { orchestrator: { sources, context: (kind: { kind: string; health: readonly string[] }) => sourceContextOf(parts, kind) },
+      effect: (effect: () => () => unknown): (() => unknown) => { const dispose = effect(); disposers.push(dispose); return dispose } } as never
+    apply(context)
+    expect(sources.kind(SOURCE)).toBeDefined()
+    for (const dispose of disposers) await dispose()
+    expect(sources.kind(SOURCE)).toBeUndefined()
+    store.close()
+  })
+})
+
+describe('gitcode M1 (mock level)', () => {
+  it('takes an allowed sender\'s mention through the gate as an explicit candidate', async () => {
+    const h = host({ observeComments: true })
+    const stamp = future()
+    gc(h, { 'issues/comments': [{ ...commentItem(stamp), body: '@agent-bot please fix the leak' }] })
+    await pollRound(h.ctx)
+    const id = key('gitcode-comment', '99', stamp)
+    expect(h.store.triggers.get(id)).toBeDefined()
+    expect(h.store.threads.get('gitcode:issue:1')).toBeDefined()
+    expect(h.engine.candidate(id)?.strength).toBe('explicit')
+    h.store.close()
+  })
+})
+
+describe('gitcode account problem visibility', () => {
+  it('reports the account problem as a paused health while setup holds it, instead of sourceOff', async () => {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config: {} } } }))
+    const board = new HealthBoard()
+    const sources = new SourceRegistry(() => store.settings(), board)
+    sources.register(gitcodeKind)
+    const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
+      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      ready: Promise.resolve(), configured: () => true, receive: (): 'stored' => 'stored',
+      gitcodeProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
+    await pollRound(sourceContextOf(parts, gitcodeKind))
+    expect(board.all[SOURCE]).toMatchObject({ state: 'paused', detail: 'The agent GitCode CLI does not work.' })
+    store.close()
+  })
+})
+
+describe('gitcode minor fixes', () => {
+  it('reads no path of a stream that is off, and clears its cursor entry', async () => {
+    const h = host({ observeIssues: false, observePulls: true })
+    const reads = gc(h, { pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await pollRound(h.ctx)
+    expect(reads.some(read => read.includes('issues?'))).toBe(false)
+    expect(h.store.get(KV.gitcode.stream('issues'))).toBeUndefined()
+    h.store.close()
+  })
+  it('counts a persistent non-404 thread failure toward the error threshold while recording pollError', async () => {
+    const h = host(quiet)
+    thread(h, 'issue:41', { isPr: false, title: 'A', url: 'x' })
+    gc(h, { 'issues/41/comments': () => { throw new CliError('HTTP 500: boom', 500) } })
+    await expect(pollRound(h.ctx)).rejects.toThrow('GitCode reads failed')
+    expect(h.store.threads.get('gitcode:issue:41')?.meta.pollError).toContain('500')
+    h.store.close()
+  })
+})

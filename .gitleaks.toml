@@ -1,0 +1,11 @@
+title = "dsh-superagent custom gitleaks config (参考 atomgit-cli/cli)"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "exclude build output and third-party dependencies from secret scanning"
+paths = [
+    '''^lib/.*''',
+    '''^node_modules/.*''',
+]

@@ -372,6 +372,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/feishu-loops.ts` | The Feishu loops: the event consumer, history recovery, chat names and polling of subscribed topics |
 | `src/sources/feishu-channel.ts` | The Feishu Channel: topic replies, `sent` or `gone` |
 | `src/sources/feishu-read.ts` | The `feishu/` reads of a Trigger's message, its root, parent and topic, and `feishuThreadContext`, which gives them to assessments with their images |
+| `src/sources/gitcode-trigger.ts` | GitCode v5 payload schemas validated against captured fixtures, thread naming with a type prefix, and Triggers for issues, pull requests and comments |
+| `src/sources/gitcode.ts` | The GitCode kind and its repository-wide issue, pull and comment stream polls |
+| `src/sources/gitcode-channel.ts` | The GitCode Channel: issue and PR comments, discussion replies, marker idempotency, `sent` or `gone` |
+| `src/sources/gitcode-read.ts` | GitCode conversation pages and review-discussion reads, and `gitcodeThreadContext`, which gives them to assessments |
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |
@@ -397,7 +401,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/locales.ts` | All copy in both languages, and the glossary of [001 Domain model](001-domain.md) |
 | `src/client/client.css`, `css.d.ts` | The panel's stylesheet, loaded as text |
 
-`src/sources/github.ts` and `src/sources/feishu.ts` are also the entries of the two Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch` and `./feishu-watch`. The bundle's `cordis.patch.yml` inserts the three plugins, with Feishu disabled.
+`src/sources/github.ts` and `src/sources/feishu.ts` are also the entries of the two Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch`, `./gitcode-watch` and `./feishu-watch`. The bundle's `cordis.patch.yml` inserts the four plugins, with GitHub and Feishu disabled (RFC-0001 D1).
 
 ## Tests
 
@@ -410,6 +414,9 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/sources.spec.ts` | The Feishu and GitHub Sources on a `SourceContext`: translation, polls and read positions, the pull request rules, health |
 | `tests/commands.spec.ts` | CLI calls as the deployment's accounts, the Channels' answers, and repository-scoped GitHub calls |
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
+| `tests/gitcode-schemas.spec.ts` | GitCode v5 schemas against captured endpoint fixtures |
+| `tests/gitcode-read.spec.ts` | GitCode conversation and discussion reads |
+| `tests/gitcode.spec.ts` | The GitCode Source: account resolution and Trigger translation (polling, channel and kind land with their tasks) |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, and when it lets go |
 | `tests/background.spec.ts` | Waiting for a worker's shell jobs and subagents: an end that woke it, and a host that stops |
