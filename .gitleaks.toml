@@ -4,8 +4,12 @@ title = "dsh-superagent custom gitleaks config (参考 atomgit-cli/cli)"
 useDefault = true
 
 [allowlist]
-description = "exclude build output and third-party dependencies from secret scanning"
+description = "exclude build output, third-party dependencies, and gitignored runtime/scratch directories from secret scanning"
 paths = [
     '''^lib/.*''',
     '''^node_modules/.*''',
+    # Runtime output of the running service (startup logs carry the panel URL token) and plan-execution scratch:
+    # both are gitignored and cannot be committed without -f; their secrets stay local by design.
+    '''^\.artifacts/.*''',
+    '''^\.superpowers/.*''',
 ]
