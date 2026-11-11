@@ -1,6 +1,7 @@
 /** GitCode Source: Trigger translation, polling, channel, and kind. */
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, key, type Assessor, type Executor, type Trigger } from '../src/core/index.ts'
+import { Engine, key, type Assessor, type Executor, type OutboundMessage, type Trigger } from '../src/core/index.ts'
+import { gitcodeLink, sendGitcode } from '../src/sources/gitcode-channel.ts'
 import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
@@ -271,5 +272,60 @@ describe('gitcode subscribed threads', () => {
     await pollRound(h.ctx, controller.signal)
     expect(reads.some(read => read.includes('issues/32/comments'))).toBe(false)
     h.store.close()
+  })
+})
+
+describe('gitcode channel', () => {
+  /** A Commands instance bound to a GitCode account, recording every argv it runs. */
+  function channelHost(answer: () => string) {
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+    const commands = new Commands(() => deployment, {}, new AbortController().signal)
+    const calls: string[][] = []
+    vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+      calls.push(args)
+      const value = answer()
+      if (value.startsWith('!')) throw new CliError(value.slice(1), Number(/(\d{3})/.exec(value)?.[1] ?? 0))
+      return value
+    })
+    return { commands, calls }
+  }
+  const message = (kind: 'issue' | 'pull', number: string, discussionId?: string): OutboundMessage =>
+    ({ id: 'm1', channel: gitcodeChannel(kind, number, discussionId), text: 'done', kind: 'reply', ticketId: 't1' })
+
+  it('posts an issue comment once, with the idempotency marker in the body', async () => {
+    const h = channelHost(() => '[]')
+    await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
+    expect(h.calls[0]).toEqual(['issue', 'comments', '30', '-R', 'infra-test/gctest1', '--json', '--no-interactive', '--no-update-check'])
+    expect(h.calls[1]).toContain('issue')
+    expect(h.calls[1]).toContain('comment')
+    expect(h.calls[1]).toContain('done\n\n<!-- dsh-superagent:m1 -->')
+    expect(h.calls.length).toBe(2)
+  })
+  it('reports sent without posting again when a retry finds its marker', async () => {
+    const h = channelHost(() => JSON.stringify([{ body: 'done\n\n<!-- dsh-superagent:m1 -->' }]))
+    await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
+    expect(h.calls.length).toBe(1)
+  })
+  it('routes a pull conversation to pr comment and a discussion to pr reply', async () => {
+    const h = channelHost(() => '[]')
+    await sendGitcode(h, message('pull', '11'))
+    expect(h.calls[1]).toContain('pr')
+    expect(h.calls[1]).toContain('comment')
+    const reply = channelHost(() => '[]')
+    await sendGitcode(reply, message('pull', '11', 'disc-1'))
+    expect(reply.calls[1]).toEqual(['pr', 'reply', '11', '--discussion', 'disc-1', '--body', 'done\n\n<!-- dsh-superagent:m1 -->',
+      '-R', 'infra-test/gctest1', '--no-interactive', '--no-update-check'])
+  })
+  it('answers gone only for a 404 and rethrows other failures', async () => {
+    const gone = channelHost(() => '!404 Issue Not Found')
+    await expect(sendGitcode(gone, message('issue', '31'))).resolves.toBe('gone')
+    const broken = channelHost(() => '!500 Server Error')
+    await expect(sendGitcode(broken, message('issue', '31'))).rejects.toThrow('500')
+  })
+  it('links threads through the GitCode repository, and names review discussions', () => {
+    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }
+    expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
+    expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
+    expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
   })
 })
