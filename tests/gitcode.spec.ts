@@ -1,6 +1,8 @@
 /** GitCode Source: Trigger translation, polling, channel, and kind. */
 import { describe, expect, it } from 'vitest'
 import { key, type Trigger } from '../src/core/index.ts'
+import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
+import { testDeployment, testMachine } from './fixtures/deployment.ts'
 import { SOURCE, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodePage, issueTrigger, mentions, pullTrigger, threadId,
   type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
 
@@ -74,5 +76,31 @@ describe('gitcode trigger translation', () => {
     expect(gitcodePage(REPO, 'issue', 15)).toBe(`https://gitcode.com/${REPO}/issues/15`)
     expect(gitcodePage(REPO, 'pull', 15)).toBe(`https://gitcode.com/${REPO}/merge_requests/15`)
     expect(threadId('issue', '15')).toBe('issue:15')
+  })
+})
+
+describe('gitcode account resolution', () => {
+  const machine = testMachine()
+  const probeOf = (login: string, fullName: string) => async (argv: string[]) =>
+    argv[2] === 'user' ? JSON.stringify({ login }) : JSON.stringify({ full_name: fullName })
+  it('stays undefined while the source is unconfigured', async () => {
+    expect(await resolveGitcodeAccount(machine, {}, probeOf('x', 'y'))).toBeUndefined()
+    expect(await resolveGitcodeAccount(machine, { repository: 'a/b' }, probeOf('x', 'y'))).toBeUndefined()
+    expect(await resolveGitcodeAccount(machine, { cli: '/bin/sh' }, probeOf('x', 'y'))).toBeUndefined()
+  })
+  it('resolves the login and the canonical repository name', async () => {
+    expect(await resolveGitcodeAccount(machine, { repository: 'Infra-Test/gctest1', cli: '/bin/sh' }, probeOf('agent-bot', 'infra-test/gctest1')))
+      .toEqual({ cli: '/bin/sh', login: 'agent-bot', repository: 'infra-test/gctest1' })
+  })
+  it('throws a setup error placed on the gitcode source when its CLI or account fails', async () => {
+    const failing = async (): Promise<string> => { throw new Error('nope') }
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, failing)).rejects.toMatchObject({ place: 'gitcode' })
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('', 'a/b'))).rejects.toMatchObject({ place: 'gitcode' })
+    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('agent-bot', ''))).rejects.toMatchObject({ place: 'gitcode' })
+  })
+  it('registers its setup fields and the optional deployment account', () => {
+    expect(SETUP_FIELDS.gitcode).toEqual(['repository', 'cli'])
+    expect(testDeployment({ gitcode: { cli: '/bin/sh', login: 'agent-bot', repository: 'a/b' } }).gitcode?.login).toBe('agent-bot')
+    expect(testDeployment().gitcode).toBeUndefined()
   })
 })
