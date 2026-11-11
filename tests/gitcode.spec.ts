@@ -1,7 +1,18 @@
 /** GitCode Source: Trigger translation, polling, channel, and kind. */
-import { describe, expect, it } from 'vitest'
-import { key, type Trigger } from '../src/core/index.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { Engine, key, type Assessor, type Executor, type Trigger } from '../src/core/index.ts'
 import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
+import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
+import { SourceRegistry } from '../src/sources/registry.ts'
+import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
+import { gitcodeKind, pollFailure, pollRound } from '../src/sources/gitcode.ts'
+import { KV } from '../src/kv.ts'
+import { Store } from '../src/app/store.ts'
+import { Commands } from '../src/infra/commands.ts'
+import { HealthBoard } from '../src/infra/health.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { testDeployment, testMachine } from './fixtures/deployment.ts'
 import { SOURCE, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodePage, issueTrigger, mentions, pullTrigger, threadId,
   type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
@@ -102,5 +113,113 @@ describe('gitcode account resolution', () => {
     expect(SETUP_FIELDS.gitcode).toEqual(['repository', 'cli'])
     expect(testDeployment({ gitcode: { cli: '/bin/sh', login: 'agent-bot', repository: 'a/b' } }).gitcode?.login).toBe('agent-bot')
     expect(testDeployment().gitcode).toBeUndefined()
+  })
+})
+describe('gitcode repository streams', () => {
+  function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
+    const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
+    store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config } } }))
+    const board = new HealthBoard()
+    const sources = new SourceRegistry(() => store.settings(), board)
+    sources.register(gitcodeKind)
+    const assessor: Assessor = { request: vi.fn(async () => {}) }
+    const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+    const outbox = { send: (): void => {}, status: () => undefined, withdraw: (): void => {} }
+    const engine = new Engine({ repo: store, scope: sources, policy: () => settingsPolicy(store.settings(), sources), assessor, executor, outbox })
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+    const commands = new Commands(() => deployment, {}, new AbortController().signal)
+    const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
+    const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
+      deployment, ready: Promise.resolve(), configured: () => true, receive }
+    return { store, engine, commands, receive, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
+  }
+  /** Mocks the gc CLI: routes map a path (without the repos/<owner>/<repo>/ prefix and query) to its JSON answer or a throwing function. */
+  function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
+    const reads: string[] = []
+    vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+      reads.push(String(args[1]))
+      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+      const route = routes[path] ?? []
+      const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
+      if (value instanceof Error) throw value
+      return JSON.stringify(value)
+    })
+    return reads
+  }
+  /** A timestamp safely after the round starts, so the switch-on freshness rule keeps the item. */
+  const future = (): string => new Date(Date.now() + 60_000).toISOString()
+  const issueItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 1, number: '15', title: 'Fix the leak', state: 'open',
+    body: 'please fix', user: { login }, created_at: at, updated_at: at,
+    html_url: 'https://gitcode.com/infra-test/gctest1/issues/15' })
+  const pullItem = (at = future(), login = 'bob'): Record<string, unknown> => ({ id: 2, number: 15, title: 'Fix', state: 'open', body: '',
+    user: { login }, created_at: at, updated_at: at,
+    html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' })
+  const commentItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 99, body: 'look at this',
+    user: { login }, created_at: at, updated_at: at, target: { issue: { id: 1, title: 'T', number: 1 } } })
+  const sinceOf = (h: ReturnType<typeof host>): string | undefined => h.store.get(KV.gitcode.stream('issues'))?.since
+
+  it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
+    const h = host()
+    const stamp = future()
+    gc(h, { issues: [issueItem(stamp)], pulls: [pullItem(stamp)], 'issues/comments': [commentItem(stamp)] })
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    expect(h.store.triggers.get(key('gitcode-pull', '15'))).toBeDefined()
+    expect(h.store.triggers.get(key('gitcode-comment', '99', stamp))).toBeDefined()
+    expect(sinceOf(h)).toBeDefined()
+    await pollRound(h.ctx)
+    expect(await h.receive.mock.results.at(-1)!.value).toBe('duplicate')
+    h.store.close()
+  })
+  it('sends a timezone-aware, URL-encoded since filter on every stream query', async () => {
+    const h = host()
+    const reads = gc(h, { issues: [], pulls: [], 'issues/comments': [] })
+    await pollRound(h.ctx)
+    const queries = reads.filter(read => read.includes('direction=desc'))
+    expect(queries.length).toBeGreaterThan(0)
+    for (const query of queries) expect(query).toMatch(/since=\d{4}-\d{2}-\d{2}T\d{2}%3A\d{2}%3A\d{2}\.\d{3}Z/)
+    h.store.close()
+  })
+  it('skips the agent account\'s own items, whatever their case', async () => {
+    const h = host()
+    gc(h, { issues: [issueItem(future(), 'AGENT-Bot')], pulls: [pullItem(future(), 'agent-BOT')], 'issues/comments': [commentItem(future(), 'Agent-Bot')] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    h.store.close()
+  })
+  it('skips unreadable items without failing the round', async () => {
+    const h = host()
+    gc(h, { issues: [{ id: 'broken' }, issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    expect(sinceOf(h)).toBeDefined()
+    h.store.close()
+  })
+  it('reads no stream and moves no cursor while the round is stopped', async () => {
+    const h = host()
+    const reads = gc(h, { issues: [issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    const controller = new AbortController()
+    controller.abort()
+    await pollRound(h.ctx, controller.signal)
+    expect(reads).toEqual([])
+    expect(sinceOf(h)).toBeUndefined()
+    h.store.close()
+  })
+  it('keeps a cursor when a round fails mid-stream, and a replay after the failure stores nothing twice', async () => {
+    const h = host()
+    let pages = 0
+    gc(h, { issues: () => { if (++pages > 1) throw new Error('page 2 exploded'); return new Array(100).fill(issueItem()) },
+      pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    await expect(pollRound(h.ctx)).rejects.toThrow('GitCode')
+    expect(sinceOf(h)).toBeUndefined()
+    vi.spyOn(h.commands, 'run').mockImplementation(async () => JSON.stringify([issueItem()]))
+    await pollRound(h.ctx)
+    expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
+    h.store.close()
+  })
+  it('reports an error health only once the failure threshold is reached', () => {
+    expect(pollFailure(2, 3, new Error('network'))).toBeUndefined()
+    expect(pollFailure(3, 3, new Error('network'))).toMatchObject({ state: 'error', code: 'pollFailures' })
   })
 })
