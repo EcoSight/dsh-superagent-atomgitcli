@@ -272,18 +272,20 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 流水线读取已确认由 `gc actions run list` 覆盖（P4 直接可用）。**依赖项交付后按各自 issue 恢复对应工作，无需重新评估优先级。**
 
+2026-11-11 交互确认补充：**P2 部署仓沿用 `infra-test/gctest1`**（D12）；OQ9 环境现在就搭（进行中）；fork 的 RFC 追踪 issue 已关闭并迁移至 EcoSight PR #1；遗留 Minor 修复 5 项进行中（文档与 locale 键、测试健壮性两项）。
+
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
 2. **OQ2 权限字段** ✅ 已定论：raw v5 仓库对象无 `permissions`。**替代信号已确认**：`repos/<r>/collaborators` 的 `access_level`/`permissions`（P2 保存时校验采用，阈值 ≥30 Developer 可推送）。
-3. **OQ3 noreply 邮箱** ⚠️ 事实已定（user 对象无 noreply 字段、`id` 为 ObjectId 字符串），**决策待定**：署名段降级三选一（省略邮箱 / 操作者指定格式 / 砍署名段）。
+3. **OQ3 noreply 邮箱** ✅ 已定（2026-11-11 交互确认）：**砍署名段**——删除 Co-authored-by trailer 逻辑，PR 描述口头致谢 reviewer；GitCode 将来提供 noreply 邮箱可恢复（可逆决策，D10）。
 4. **OQ4 bot 识别** ✅ 已定论：评论 payload 的 `user.type` 恒为空串（机器人样本 `openLiBingCI` 亦然），无平台标记 → 靠 login 约定 + `policy.bots` 名单。
 5. **OQ5 配置隔离** ⚠️ 机制已实测（`GC_CONFIG_DIR` 空目录 = 未登录、无回落）；**剩余需操作者**：用第二个账号实际登录验证双账号。
 6. **OQ6 行内评论结构** ⚠️ **已证伪一半**（终评审探针）：`discussion_id` 分组与 `diff_file`/`diff_position`/`resolved` 字段属实，但**讨论回复是只写的**——`gc pr reply` 的 POST 端点无 GET 对应、回复不在任何列表里（[atomgit-cli/cli#644](https://gitcode.com/atomgit-cli/cli/issues/644)）。P1 已降级：讨论回复走顶层 PR 评论（幂等+可接收）；讨论内回复的接收待 CLI 补 GET。
-7. **OQ7 bundle 形态**（决策）：github-watch 保留代码但 disabled 的处理是否认可（vs 物理删除）？
-8. **OQ8 CI 优先级**（决策）：P4 流水线触发是否进入首批范围？
+7. **OQ7 bundle 形态** ✅ 已定：**保留 disabled**（D1 维持；切回 GitHub / 回上游成本低）。
+8. **OQ8 CI 优先级** ✅ 已定：**P2 交付后紧接 P4**（CI 触发走已验证的 `gc actions run list`，D11）。
 9. **OQ9 验收环境** ⚠️ 部分事实已定：**本机未安装 dsh**（`dsh: command not found`）→ M1–M3 冒烟需要环境搭建（DSH host + 模型 provider + 智能体账号）。**需操作者回答**：是否已有可用环境，或按降级 mock 验收推进？
-10. **OQ10 限流配额** ❌ 未确认且我无法单方确认：CLI 源码无 429/限流处理逻辑（仅 update backoff 一处注释），匿名探测拿不到限流响应头——需平台文档或撞限流实测。相关增强（`gc api --include` 等）已提单 [atomgit-cli/cli#642](https://gitcode.com/atomgit-cli/cli/issues/642)。
+10. **OQ10 限流配额** ✅ 维持现状（操作者不知配额、判断不紧）：CLI 源码无 429/限流处理逻辑（仅 update backoff 一处注释），匿名探测拿不到限流响应头——需平台文档或撞限流实测。相关增强（`gc api --include` 等）已提单 [atomgit-cli/cli#642](https://gitcode.com/atomgit-cli/cli/issues/642)。
 11. **OQ11 大小写唯一性** ✅ 已定论（肯定）：login 与仓库路径大小写不敏感解析、API 返回规范名（与 GitHub 一致）——`sameName` 安全，core 零改动论断维持。
 
 ## 附录 A：决策记录（提案人调用，均可否决）
@@ -299,3 +301,6 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 | D7 | RFC 以中文撰写 | 讨论者为主要受众；代码标识符保留英文 |
 | D8 | Phase A 只面向公共 `gitcode.com`；worker gitconfig/凭据接线的 host 不写字面量，取自 Source 配置（默认 `gitcode.com`） | 私有化实例属 B 阶段 adapter 的 host 字段；预留成本近零（评审新增） |
 | D9 | T1/T2 在 atomgit-cli/cli 仓实现并独立交付，作为 P2 的外部前置跟踪；本 RFC 只定义其验收契约 | 两个代码库各自演进；P2 排期以交付为准（评审新增） |
+| D10 | reviewer 署名段砍除（OQ3 交互确认） | GitCode 无 noreply 邮箱；伪适地址有碰撞风险；PR 描述口头致谢保留社交价值，平台支持后可逆恢复 |
+| D11 | P4 紧接 P2（OQ8 交互确认） | `gc actions run list` 已验证可用，CI 触发不依赖 CLI 交付 |
+| D12 | P2 部署仓沿用 infra-test/gctest1（交互确认） | 现成测试数据；接受与 CLI 回归测试共用一仓的事件混杂 |
