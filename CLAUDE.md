@@ -51,7 +51,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳**静默返回空列表**。
 - gc 调用一律附加 `--no-interactive --no-update-check`；账号隔离用 `GC_CONFIG_DIR` wrapper 脚本（占位符方式，见第 4 条）。
 - 适配工作流：RFC 在 `rfc/`，实施计划在 `docs/superpowers/plans/`，执行 ledger 在 `.superpowers/sdd/<plan>/progress.md`。
-- CLI 侧欠账已提单：gitcode-cli/cli#1（`auth git-credential`，P2 前置）、#2（api 增强）、#3（GC_CONFIG_DIR 文档）。
+- CLI 侧欠账已提单：atomgit-cli/cli#641（`auth git-credential`，P2 前置）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）。
 
 ## 环境要求
 

@@ -87,10 +87,10 @@ Cookbook 原话：新 Source *"does not automatically receive a built-in skill, 
 
 ### 3.2 CLI 前置任务（Phase A 唯一硬依赖）
 
-- **T1 `gc auth git-credential`**：实现 git-credential 协议（stdin 读取 `protocol`/`host`，stdout 输出 `username`/`password`），支持通过 wrapper 绑定指定配置目录。worker 推送代码全靠它（`environment.ts` 的 `credential.https://gitcode.com.helper = !<wrapper> auth git-credential`）。**已提单：[gitcode-cli/cli#1](https://gitcode.com/gitcode-cli/cli/issues/1)**。
+- **T1 `gc auth git-credential`**：实现 git-credential 协议（stdin 读取 `protocol`/`host`，stdout 输出 `username`/`password`），支持通过 wrapper 绑定指定配置目录。worker 推送代码全靠它（`environment.ts` 的 `credential.https://gitcode.com.helper = !<wrapper> auth git-credential`）。**已提单：[atomgit-cli/cli#641](https://gitcode.com/atomgit-cli/cli/issues/641)**。
   已核实：截至 v0.16.0 及开发 HEAD（v0.16.0+23 提交）均未实现，`setup-git` 仍标注 "follow-up release"；其写入的 helper 值格式 `!"<gcPath>" auth git-credential`（`setupgit.go:105`）与 dsh-superagent 期望的形态完全一致——实现后零适配对接。
   验收：`printf 'protocol=https\nhost=gitcode.com\n\n' | gc-agent auth git-credential` 输出凭据；在 worker 隔离 gitconfig 下免交互 `git push` 成功。注意：凭据值不进入日志/上下文。
-- **T2 账号配置目录隔离**（评审降级：**已具备，无需开发**）：`GC_CONFIG_DIR` 自 v0.10.0 起存在（`pkg/config/config.go:92`，`--help` 未文档化——文档化已提单 [gitcode-cli/cli#3](https://gitcode.com/gitcode-cli/cli/issues/3)），支持一机多账号。任务降级为 P0 验证：两个配置目录各自 `gc api user` 返回不同 login、CLI 不打印 token 值。注意 dsh-superagent 不使用 `setup-git`（它写全局 git config），worker gitconfig 由 `environment.ts` 自行写入，两者不冲突。
+- **T2 账号配置目录隔离**（评审降级：**已具备，无需开发**）：`GC_CONFIG_DIR` 自 v0.10.0 起存在（`pkg/config/config.go:92`，`--help` 未文档化——文档化已提单 [atomgit-cli/cli#643](https://gitcode.com/atomgit-cli/cli/issues/643)），支持一机多账号。任务降级为 P0 验证：两个配置目录各自 `gc api user` 返回不同 login、CLI 不打印 token 值。注意 dsh-superagent 不使用 `setup-git`（它写全局 git config），worker gitconfig 由 `environment.ts` 自行写入，两者不冲突。
 
 ### 3.3 实施阶段
 
@@ -265,7 +265,7 @@ A 阶段即按 B 的形态命名与拆分（§3.1 决策 2 + 模块与 github-\*
 7. **OQ7 bundle 形态**（决策）：github-watch 保留代码但 disabled 的处理是否认可（vs 物理删除）？
 8. **OQ8 CI 优先级**（决策）：P4 流水线触发是否进入首批范围？
 9. **OQ9 验收环境** ⚠️ 部分事实已定：**本机未安装 dsh**（`dsh: command not found`）→ M1–M3 冒烟需要环境搭建（DSH host + 模型 provider + 智能体账号）。**需操作者回答**：是否已有可用环境，或按降级 mock 验收推进？
-10. **OQ10 限流配额** ❌ 未确认且我无法单方确认：CLI 源码无 429/限流处理逻辑（仅 update backoff 一处注释），匿名探测拿不到限流响应头——需平台文档或撞限流实测。相关增强（`gc api --include` 等）已提单 [gitcode-cli/cli#2](https://gitcode.com/gitcode-cli/cli/issues/2)。
+10. **OQ10 限流配额** ❌ 未确认且我无法单方确认：CLI 源码无 429/限流处理逻辑（仅 update backoff 一处注释），匿名探测拿不到限流响应头——需平台文档或撞限流实测。相关增强（`gc api --include` 等）已提单 [atomgit-cli/cli#642](https://gitcode.com/atomgit-cli/cli/issues/642)。
 11. **OQ11 大小写唯一性** ✅ 已定论（肯定）：login 与仓库路径大小写不敏感解析、API 返回规范名（与 GitHub 一致）——`sameName` 安全，core 零改动论断维持。
 
 ## 附录 A：决策记录（提案人调用，均可否决）
