@@ -47,13 +47,22 @@ export const GithubAccountsSchema = z.object({
   cli: z.string().trim().default(''),
 })
 export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
+/** Optional GitCode agent account, resolved like the Feishu bot: present only when the source names a repository and a CLI. */
+export const GitcodeAccountSchema = z.object({
+  repository: z.string().trim().regex(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?$/, 'owner/name').default(''),
+  cli: z.string().trim().default(''),
+})
+export interface GitcodeAccount { cli: string; login: string; repository: string }
 /** Source configuration keys that affect deployment setup and trigger a restart when changed. */
-export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = { github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape) }
+export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape), gitcode: Object.keys(GitcodeAccountSchema.shape),
+}
 
 export interface Deployment extends Machine {
   repository: string
   github: { cli: string; login: string; noreply: string }
   feishu?: FeishuBot
+  gitcode?: GitcodeAccount
 }
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
@@ -128,4 +137,30 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   const info = parsed(BotInfo, (await run('api', 'GET', '/open-apis/bot/v3/info', '--as', 'bot', '--format', 'ndjson')).split('\n')[0] ?? '')
   if (!info) return fail(new SetupError('feishuNoBot'))
   return { cli, appId: status.appId, brand: status.brand, botId: info.bot.open_id, name: info.bot.app_name }
+}
+
+const GitcodeLogin = z.object({ login: z.string().min(1) })
+const GitcodeRepoName = z.object({ full_name: z.string().min(1) })
+/**
+ * Verify the agent's optional GitCode CLI identity and resolve the canonical repository name (logins and repository
+ * paths resolve case-insensitively, so the canonical form from the API matches later events). Unset means the Source is
+ * off or unconfigured, which is not an error; a configured CLI that fails throws a setup error placed on the Source.
+ */
+export async function resolveGitcodeAccount(machine: Machine, config: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<GitcodeAccount | undefined> {
+  const accounts = GitcodeAccountSchema.parse(config ?? {})
+  if (!accounts.repository || !accounts.cli) return undefined
+  let cli: string
+  try { cli = executable(accounts.cli, path, workerBin(machine.stateDir)) } catch (error) { throw new SetupError('gitcodeCliFailed', { output: reason(error) }) }
+  try {
+    const user = parsed(GitcodeLogin, await probe([cli, 'api', 'user']))
+    if (!user) throw new SetupError('gitcodeNoAccount')
+    const remote = parsed(GitcodeRepoName, await probe([cli, 'api', `repos/${accounts.repository}`]).catch((error: unknown) => {
+      throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository: accounts.repository, output: reason(error) })
+    }))
+    if (!remote) throw new SetupError('gitcodeRepositoryUnreported', { repository: accounts.repository })
+    return { cli, login: user.login, repository: remote.full_name }
+  } catch (error) {
+    if (error instanceof SetupError) throw error
+    throw new SetupError('gitcodeCliFailed', { output: reason(error) })
+  }
 }
