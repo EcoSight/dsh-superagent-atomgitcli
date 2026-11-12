@@ -19,7 +19,7 @@ GitCode 无通知 API，dsh-superagent 的 GitCode 源目前只轮询 Issue/PR/�
 
 3. 💡 **`observeCi` 默认 ON，且四道闸门全通**（builder 检查修正：单有开关不够）。CI 触发到自动工单要过四道闸，设计让前三道开箱即通：
    - **接收闸**：`observeCi` 默认 ON（学 D3 姿态——无通知 API 只能自己盯；GitHub 源是 off，GitCode 因平台差异反向）；
-   - **准入闸**：CI 触发无发送者，只走 `unlistedUnaddressed` 格——gitcode kind 的 `ci` 准入行默认格 = `inferred`（随 observeCi，与 GitHub 行的展示逻辑同构但在 GitCode 上**真实生效**）；通用无行默认 `ignore` 不适用于此（kind 定义行覆盖之——计划需验证存储表与 kind 行的默认合成机制）；
+   - **准入闸**：CI 触发无发送者，只走 `unlistedUnaddressed` 格——该格由**存储 admission 表**决定（`ADMISSION_DEFAULTS.unlistedUnaddressed = 'ignore'`；kind 行的 cells 仅供面板展示，不是闸）。**与 GitHub 部署同构**：开启接收后仍需把 `gitcode` 准入表的 `ci.unlistedUnaddressed` 设为 `inferred`（面板可翻、API 可 PUT）——发布时与 `ci` 规则**同一次 policy PUT** 完成（`tests/policy.spec.ts:449`：「observing the CI changes nothing until the table says so」）；
    - **评估闸**：inferred 候选仅在 eval 模式 `auto` 被接受（`policy.ts:55-58`）——**总闸保持不变**，不想自动修的部署用 observe 即可；
    - **规则闸**：见第 7 条。
 4. 💡 **失败集变化触发**（GitHub `pollBranchCi` 语义忠实移植，集合定义按 builder 建议修正为**按 workflow 聚合**）：
@@ -49,7 +49,7 @@ GitCode 无通知 API，dsh-superagent 的 GitCode 源目前只轮询 Issue/PR/�
 | KV 状态 | `KV.github.branchCi`（`{branch, failures, revision}`，`kv.ts:49`） | `KV.gitcode.branchCi`：`{branch, failures, revision, run?}`——**携带 run 身份**（id/number/sha），未变化则零 job 调用（G2：持久形状一次定型） |
 | 触发器 | `branchCiTrigger`（`github-trigger.ts:98`）：id `github-ci:branch:<b>:<rev>`、线程 `ci:<b>`、actor 空、`human:false`、无 channel | 同构：id `gitcode-ci:branch:<b>:<rev>`、线程 `gitcode:ci:<b>`、`meta: {ci:true, branch, sha, revision}` + run 编号 + **commit 网页 URL**（threadContext 的 messageId 取 `trigger.url`，不可空） |
 | **pollThread 跳过** | `github.ts:441-442`：`ci:` 线程早退（专门测试 `sources.spec.ts:717-727`） | **必须移植**：gitcode 的 pollThread 对非 `issue:`/`pull:` 前缀会 throw（`gitcode.ts:216-220`）——工单一开即订阅 CI 线程，不跳过则每轮失败、源健康持续报错（builder 检查发现的硬伤） |
-| 准入行 | policy `ci` 行（`github.ts:87-89`）：「CI 无发送者，仅 unlistedUnaddressed 格适用」，`!!config.observeCi` | 同构加入 gitcode kind 的 policy rows，且该格默认**真实生效**为 `inferred`（第 3 条准入闸） |
+| 准入行 | policy `ci` 行（`github.ts:87-89`）：「CI 无发送者，仅 unlistedUnaddressed 格适用」，`!!config.observeCi` | 同构加入 gitcode kind 的 policy rows（面板展示）；实际闸在存储 admission 表，发布时 PUT 设 `ci.unlistedUnaddressed = inferred`（第 3 条准入闸） |
 | 线程事实 | `threads.describe('github:ci:<b>', …)` | `gitcode:ci:<b>` 同构 |
 | threadContext | `github-read.ts:162-166`：CI 线程无 Issue/PR 可读，内容即 Trigger 历史 | gitcode-read 补 `ci:` 线程等价处理 + **CI run 资源页**（run 的 jobs/steps——P2 的 `…/checks` throw 早已预留伏笔） |
 | 开关关闭 | 清基线、保 revision（`github.ts:189-191`） | 同构 |
