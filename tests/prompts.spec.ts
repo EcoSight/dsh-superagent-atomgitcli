@@ -15,7 +15,7 @@ import type { Variable } from '../src/app/execution-environment.ts'
 /** The execution environment outside any ticket, as the runtime passes it once setup has finished. */
 const variables = (): Variable[] => [{ key: 'DSH_SUPERAGENT_GITHUB_REPOSITORY', value: 'acme/widgets', description: { zh: '仓库', en: 'The repository' }, owner: 'github' }]
 const ENVIRONMENT_LINE = '- DSH_SUPERAGENT_GITHUB_REPOSITORY = "acme/widgets": The repository.'
-const promptsOf = (store: Store, maxChars = 100000) => new Prompts(store, () => maxChars, variables, () => true)
+const promptsOf = (store: Store, maxChars = 100000) => new Prompts(store, () => maxChars, variables, () => true, () => true)
 function withStore(body: (store: Store, dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'prompts-')); const store = new Store(join(dir, 'db'))
   try { body(store, dir) } finally { store.close(); rmSync(dir, { recursive: true, force: true }) }
@@ -115,11 +115,12 @@ it('lists a ticket\'s execution environment in its prompt, and says setup is inc
 it('registers the built-in Source skills, Feishu only with a Feishu bot, before the team skills', () => {
   withStore(store => {
     const config = { ...defaultPrompts(), skills: { release: 'Tag releases.' } }
-    const skills = promptsOf(store).skills(config)
-    expect(skills.map(([name]) => name)).toEqual(['feishu', 'github', 'release'])
-    expect(skills[1]![1]).toContain('## CLI usage')
-    expect(skills[2]![1]).toBe('Tag releases.')
-    expect(new Prompts(store, () => 100000, variables, () => false).skills(config).map(([name]) => name)).toEqual(['github', 'release'])
+    const skills = new Prompts(store, () => 100000, variables, () => true, () => true).skills(config)
+    expect(skills.map(([name]) => name)).toEqual(['gitcode', 'feishu', 'github', 'release'])
+    expect(skills[0]![1]).toContain('## CLI usage')
+    expect(skills[3]![1]).toBe('Tag releases.')
+    // Without a Feishu bot and without the optional GitHub account, only the backbone's skill stays.
+    expect(new Prompts(store, () => 100000, variables, () => false, () => false).skills(config).map(([name]) => name)).toEqual(['gitcode', 'release'])
   })
 })
 
@@ -138,6 +139,7 @@ describe('overrides of built-in parts', () => {
       expect(main).not.toContain(guides.dispatch)
       expect(worker).toContain('Hand off as a worker.')
       expect(main).toContain(handoffPolicy('orchestrator'))
+      expect(prompts.skills(edited)).toContainEqual(['gitcode', expect.stringContaining('gitcode/issues/<number>')])
       expect(prompts.skills(edited)).toContainEqual(['github', 'GitHub, the team way.'])
       // The parts say what they are edited by.
       expect(promptParts(edited, 'worker').find(part => part.name === 'runtime/handoff')).toMatchObject({ key: 'runtime/handoff/worker',
@@ -243,5 +245,18 @@ describe('overrides of built-in parts', () => {
       expect(promptsOf(store).compose(defaultPrompts(), 'worker')).toContain('an empty value means that part is not configured here). '
         + `The prepare command of a ticket directory reads the same variables:\n${ENVIRONMENT_LINE}`)
     })
+  })
+})
+
+it('registers the GitCode skill always and the GitHub skill only with an account, with their bundled texts', () => {
+  withStore(store => {
+    const withGithub = (github: boolean) => new Prompts(store, () => 100000, variables, () => true, () => github)
+    const always = withGithub(true).skills(defaultPrompts()).map(([name]) => name)
+    expect(always).toContain('gitcode')
+    expect(always).toContain('github')
+    const gitcodeSkill = withGithub(false).skills(defaultPrompts()).find(([name]) => name === 'gitcode')!
+    expect(gitcodeSkill[1]).toContain('gitcode/issues/<number>')
+    expect(gitcodeSkill[1]).toContain('## CLI usage')
+    expect(withGithub(false).skills(defaultPrompts()).map(([name]) => name)).not.toContain('github')
   })
 })
