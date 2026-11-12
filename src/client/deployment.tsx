@@ -57,6 +57,8 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
     : setup.feishuProblem ? setupText(t, setup.feishuProblem) : t('deploymentFeishuNone')
   const gitcode = accounts?.gitcode ? `@${accounts.gitcode.login}`
     : setup.gitcodeProblem ? setupText(t, setup.gitcodeProblem) : t('deploymentGitcodeNone')
+  const github = accounts?.github ? `@${accounts.github.login}`
+    : setup.githubProblem ? setupText(t, setup.githubProblem) : t('deploymentGithubNone')
   return <form className="dt-form" onSubmit={event => { void draft.submit(event) }}>
     <Fields disabled={draft.busy}>
       <Hint>{t('deploymentIntro')}</Hint>
@@ -66,7 +68,7 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
       {showAccounts && <Section title={t('deploymentDerived')} hint={t('deploymentDerivedHint')}>
         <KeyValues rows={[[t('deploymentRepository'), accounts?.repository ?? '—'],
           [t('deploymentAgent'), accounts ? `@${accounts.agent}` : '—'], [t('deploymentGitcode'), gitcode],
-          [t('deploymentFeishu'), feishu]]} />
+          [t('deploymentGithub'), github], [t('deploymentFeishu'), feishu]]} />
         <Hint>{t('deploymentAccountsWhere')}</Hint>
       </Section>}
       <Section title={t('deploymentMachine')}>
