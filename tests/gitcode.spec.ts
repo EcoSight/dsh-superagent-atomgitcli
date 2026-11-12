@@ -298,6 +298,15 @@ describe('gitcode subscribed threads', () => {
   })
 })
 
+  it('reads a subscribed default-branch CI thread as no issue or pull, and keeps no poll error on it', async () => {
+    const h = host(quiet)
+    const reads = gc(h, {})
+    thread(h, 'ci:main')
+    await pollRound(h.ctx)
+    expect(h.store.threads.get('gitcode:ci:main')?.meta).not.toHaveProperty('pollError')
+    expect(reads).toEqual([])
+  })
+
 describe('gitcode channel', () => {
   /** A Commands instance bound to a GitCode account, recording every argv it runs. */
   function channelHost(answer: () => string) {

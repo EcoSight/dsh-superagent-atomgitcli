@@ -235,6 +235,8 @@ function nameThread(ctx: SourceContext, id: string, number: string, title: strin
 /** Reads a subscribed issue or pull thread: repairs its metadata once, then takes in comments newer than its cursor. */
 async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Promise<void> {
   const id = thread.ref.id
+  // The default branch's CI Thread has no Issue or pull to read; its CI arrives as Triggers.
+  if (id.startsWith('ci:')) return
   const kind = id.startsWith('issue:') ? 'issue' : id.startsWith('pull:') ? 'pull' : undefined
   const number = kind ? id.slice(kind.length + 1) : ''
   if (!kind || !number) throw new Error(`Subscribed thread has no GitCode issue or pull number: ${id}`)
