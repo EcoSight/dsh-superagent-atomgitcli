@@ -274,6 +274,11 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 2026-11-11 交互确认补充：**P2 部署仓沿用 `infra-test/gctest1`**（D12）；OQ9 环境现在就搭（进行中）；fork 的 RFC 追踪 issue 已关闭并迁移至 EcoSight PR #1；遗留 Minor 修复 5 项进行中（文档与 locale 键、测试健壮性两项）。
 
+### M2 状态（2026-11-12，Task 11 完成——真实环境端到端）
+
+全链路实测通过（`infra-test/gctest1`，issue #93 → PR #38）：@ecosight 评论 → explicit 工单 → worker clone/commit/push（**gc-agent 凭据协议，cli#641 已交付 0.17.0**）→ PR #38 → pr_number 绑定 → 追加请求（订阅扇出 resume）→ 人合并（D6）→ 轮询发现 merged → 工单 ended/merged → 回评通知（幂等 marker 实证）。Task 11 四步全部执行完毕。
+
+遗留备忘：`observeIssues` 默认关（D3），新 Issue 正文的 @ 不触发工单——需评论或在设置里打开接收新 Issue。
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
