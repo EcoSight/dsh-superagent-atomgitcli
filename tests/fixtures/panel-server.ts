@@ -126,7 +126,7 @@ function healthOf(name: string): Health {
   return server.setup.feishuProblem ? { state: 'paused', detail: server.setup.feishuProblem.detail } : { state: 'error',
     detail: 'socket closed' }
 }
-const problemOf_ = (id: string) => [server.setup.problem, server.setup.feishuProblem, server.setup.gitcodeProblem].find(item => item?.place === id) ?? undefined
+const problemOf_ = (id: string) => [server.setup.problem, server.setup.feishuProblem, server.setup.gitcodeProblem, server.setup.githubProblem].find(item => item?.place === id) ?? undefined
 function sourceSettings(): SourceView[] {
   return KINDS.map(kind => {
     const config = kind.schema.parse(server.settings.sources[kind.kind]?.config ?? {})
@@ -179,8 +179,8 @@ const settingsView = (): ApiResponse<'GET settings'> => ({
       en: 'Repository' } }] }] },
 })
 const overviewView = (): ApiResponse<'GET overview'> => {
-  const { problem, feishuProblem, gitcodeProblem } = server.setup
-  const setup = problem ?? feishuProblem ?? gitcodeProblem
+  const { problem, feishuProblem, gitcodeProblem, githubProblem } = server.setup
+  const setup = problem ?? feishuProblem ?? gitcodeProblem ?? githubProblem
   return {
     problems: [...setup ? [{ kind: 'setup' as const, ...setup }] : [],
       ...KINDS.some(kind => server.settings.sources[kind.kind]?.enabled !== false) ? [] : [{ kind: 'no-source' as const }],
@@ -251,7 +251,7 @@ function initial(): PanelServer {
   const defaults = { revision: 0, previousRevision: null, savedAt: '', source: 'defaults' }
   return {
     health: {}, down: false, pending: 0, opened: [], requests: [], misuse: [], queued: new Set(), dropped: [], failing: [],
-    setup: { machine: MACHINE, problem: null, feishuProblem: null, gitcodeProblem: null,
+    setup: { machine: MACHINE, problem: null, feishuProblem: null, gitcodeProblem: null, githubProblem: null,
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', github: null,
         gitcode: { login: 'agent-bot', repository: 'acme/widgets' }, feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },

@@ -553,6 +553,8 @@ const TEXT = {
   deploymentAgent: ['智能体账号', 'Agent account'],
   deploymentFeishu: ['飞书机器人', 'Feishu bot'],
   deploymentGitcode: ['GitCode 账号', 'GitCode account'],
+  deploymentGithub: ['GitHub 账号（可选）', 'GitHub account (optional)'],
+  deploymentGithubNone: ['未设置', 'Not set'],
   deploymentGitcodeNone: ['未设置', 'Not set'],
   deploymentFeishuNone: ['未设置', 'Not set'],
   deploymentAccountsWhere: ['账号在 dsh-superagent 面板的来源设置里修改。', 'Accounts are changed in the Source settings of the dsh-superagent panel.'],
