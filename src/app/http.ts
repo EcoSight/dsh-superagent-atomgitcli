@@ -123,8 +123,13 @@ export type StateView = ReturnType<typeof stateView>
 function ticketPage(runtime: HttpHost, id: string) {
   const detail = ticketDetail(views(runtime), id), ticket = runtime.store.tickets.get(id)
   if (!detail || !ticket) throw new RouteError(404, 'Ticket not found')
-  return { ...detail, environment: runtime.configured() ? runtime.ticketEnvironment(ticket) : [] }
+  // The panel shows the ticket's environment except the GitCode commit email: the account's own address is private
+  // (the plan's global constraint), while worker environments and prompts keep the real value.
+  const environment = runtime.configured() ? runtime.ticketEnvironment(ticket).map(maskEmail) : []
+  return { ...detail, environment }
 }
+const maskEmail = (variable: Variable): Variable =>
+  variable.key === 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL' ? { ...variable, value: '<hidden>' } : variable
 export type TicketPageView = ReturnType<typeof ticketPage>
 function promptsView(runtime: HttpHost, revision: number | undefined, offset: number) {
   const current = runtime.prompts.current()

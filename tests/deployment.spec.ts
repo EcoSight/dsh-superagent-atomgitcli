@@ -87,6 +87,9 @@ describe('setup', () => {
     // Signed in, but the account is missing from the collaborators list or below Developer (30): it cannot push.
     await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-outsider'), 'Agent-Bot', 50, false) })
     await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-reader'), 'Agent-Bot', 20) })
+    // Developer (30) is exactly the boundary: it pushes.
+    const developer = await resolveGitcodeDeployment(machine(), { repository, cli: gc(join(dir, 'bin', 'gc-developer'), 'Agent-Bot', 30) }, probe, path)
+    expect(developer.gitcode.login).toBe('Agent-Bot')
     // The repository object is unreadable, or the CLI answers garbage.
     const unreadable = program(join(dir, 'bin', 'gc-404'), `case "$*" in
   "api user") echo '{"login":"Agent-Bot","email":"agent-bot@example.invalid"}' ;;
