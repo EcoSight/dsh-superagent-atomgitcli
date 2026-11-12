@@ -5,7 +5,9 @@ import { GitcodeAccountSchema } from '../deployment.ts'
 import { CliError, validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
-import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
+import { commentTrigger, issueTrigger, pullTrigger, branchCiTrigger, ciSummary, gitcodeCommit,
+  GitcodeCommentSchema, GitcodeIssueSchema, GitcodeJobSchema, GitcodePullSchema, GitcodeRepoSchema, GitcodeRunSchema,
+  SOURCE, type CiFailure, type GitcodeRun } from './gitcode-trigger.ts'
 import { observePull, readPull, type Pull } from './gitcode-pull.ts'
 import { gitcodeLink, sendGitcode } from './gitcode-channel.ts'
 import { gitcodeThreadContext } from './gitcode-read.ts'
@@ -154,6 +156,15 @@ export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promi
     try { await readStream(ctx, round, stream) }
     catch (error) { if (!stopped(ctx, round)) round.failures.push(`${stream}: ${String(error)}`) }
   }
+  // The default branch's CI is its own observation, not a cursor stream: switching it off clears the baseline
+  // (the failing set and the run cache) but keeps the revision counter, so future trigger ids stay unique.
+  if (!config.observeCi) {
+    const seen = ctx.state.get(KV.gitcode.branchCi)
+    ctx.state.set(KV.gitcode.branchCi, seen && { revision: seen.revision })
+  } else {
+    try { await pollBranchCi(ctx, round) }
+    catch (error) { if (!stopped(ctx, round)) round.failures.push(`default branch CI: ${String(error)}`) }
+  }
   // Subscribed issue and pull threads read their comments the same way; a failing read records pollError on the Thread.
   // A 404 is a deleted thread and stays quiet, but any other persistent failure also fails the round, so a permanently
   // unreadable thread escalates to the Source's error health instead of keeping it ready forever.
@@ -269,6 +280,59 @@ function translate(stream: Stream, item: Record<string, unknown>, agent: string,
   const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
   const number = comment?.target?.issue?.number
   return comment && number != null ? commentTrigger(comment, { kind: 'issue', number }, agent) : undefined
+}
+
+/**
+ * Reads the default branch's pipeline and triggers on changes of its failing set: the failed jobs of each workflow's
+ * newest run at the branch HEAD. The first observation (or a renamed default branch) is only a baseline; runs still in
+ * flight retain the previous set, so recovery is reported once everything finished; a run's failed jobs are cached by
+ * its run id, so an unchanged run costs no job reads (github `pollBranchCi` parity, on the Actions family).
+ */
+async function pollBranchCi(ctx: SourceContext, round: Round): Promise<void> {
+  const account = ctx.deployment.gitcode!
+  const repository = account.repository
+  const branch = GitcodeRepoSchema.parse(JSON.parse(await gcApi(ctx, `repos/${repository}`))).default_branch
+  if (!branch) throw new Error('The repository reports no default branch')
+  const head = z.looseObject({ sha: z.string() }).parse(JSON.parse(await gcApi(ctx, `repos/${repository}/commits/${encodeURIComponent(branch)}`))).sha
+  const flags = ['--no-interactive', '--no-update-check']
+  const action = async (args: string[]): Promise<string> => ctx.commands.withSignal(round.signal).run(account.cli, [...args, ...flags])
+  const listed = z.array(GitcodeRunSchema).parse(JSON.parse(await action(['actions', 'run', 'list', '-R', repository,
+    '--branch', branch, '--commit', head, '--json'])))
+  const newest = new Map<string, GitcodeRun>()
+  for (const item of listed) if (item.head_sha === head && !newest.has(item.workflow_id)) newest.set(item.workflow_id, item)
+  const previous = ctx.state.get(KV.gitcode.branchCi)
+  const known = previous?.branch === branch ? previous.failures : undefined
+  const runs: Record<string, { id: string; jobs: { name: string; id: string }[] }> = {}
+  const failed: { name: string; id: string }[] = []
+  for (const [workflow, item] of newest) {
+    // In-flight and green runs cache nothing, so a run that finishes after a RUNNING observation is still read.
+    if (item.status !== 'FAILED') continue
+    const cached = previous?.runs?.[workflow]
+    const jobs = cached && cached.id === item.workflow_run_id ? cached.jobs
+      : z.array(GitcodeJobSchema).parse(JSON.parse(await action(['actions', 'job', 'list', item.workflow_run_id, '-R', repository, '--json'])))
+        .filter(job => job.status === 'FAILED').map(job => ({ name: job.name, id: job.id }))
+    runs[workflow] = { id: item.workflow_run_id, jobs }
+    failed.push(...jobs)
+  }
+  const names = [...new Set(failed.map(job => job.name))].sort()
+  const inFlight = (status: string): boolean => status === 'RUNNING' || status === 'PAUSED' || status === 'SUSPEND'
+  const anyInFlight = [...newest.values()].some(item => inFlight(item.status))
+  // Retain the previous failures while runs are in flight, so recovery is reported once everything finished.
+  const now = names.length || !anyInFlight ? names : known ?? []
+  let revision = previous?.revision ?? 0
+  if (known && JSON.stringify(now) !== JSON.stringify(known)) {
+    revision += 1
+    const failing: CiFailure[] = [...newest.entries()].flatMap(([workflow, item]) => {
+      const jobs = runs[workflow]?.jobs ?? []
+      return jobs.length ? [{ workflow: item.workflow_name ?? workflow, runNumber: item.run_number, runId: item.workflow_run_id, jobs }] : []
+    })
+    const first = failing[0]
+    const run = first ? { number: first.runNumber, id: first.runId } : { number: listed[0]?.run_number ?? 0, id: listed[0]?.workflow_run_id ?? '' }
+    await ctx.receive(branchCiTrigger(branch, head, revision, run,
+      ciSummary(repository, branch, head, failing, known), gitcodeCommit(repository, head)))
+    ctx.threads.describe(`${SOURCE}:ci:${branch}`, { label: `CI on ${branch}`, facts: { ci: { value: now.length ? `${now.length} failing` : 'green' } } })
+  }
+  ctx.state.set(KV.gitcode.branchCi, { branch, failures: now, revision, runs })
 }
 
 export const name = 'dsh-superagent-gitcode'

@@ -138,7 +138,7 @@ describe('gitcode deployment fields', () => {
 })
 function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
   const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
-  store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config } },
+  store.saveSettings(SettingsSchema.parse({ sources: { gitcode: { enabled: true, config: { observeCi: false, ...config } } },
     policy: { sources: { gitcode: { allowed: [{ id: 'alice' }] } } } }))
   const board = new HealthBoard()
   const sources = new SourceRegistry(() => store.settings(), board)
@@ -628,5 +628,128 @@ describe('gitcode pull lifecycle polling', () => {
     expect(reads.filter(read => read.includes('pulls/9?') === false && /pulls\/9$/.test(read.split('?')[0]!))).toHaveLength(1)
     expect(reads.filter(read => /pulls\/10$/.test(read.split('?')[0]!))).toHaveLength(1)
     h.store.close()
+  })
+})
+
+describe('gitcode branch CI', () => {
+  const HEAD = '7584257be844d9416cf69330fd4ba5dc9de76960'
+  const runItem = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ workflow_run_id: 'r1', workflow_id: 'wf-ci',
+    workflow_name: 'CI', status: 'FAILED', event: 'Push', head_branch: 'main', head_sha: HEAD, run_number: 3, ...fields })
+  const jobItem = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ id: 'j1', name: 'Check', status: 'FAILED', ...fields })
+  const repoApi = (): Record<string, unknown> => ({ '': { full_name: 'infra-test/gctest1', default_branch: 'main' },
+    'commits/main': { sha: HEAD } })
+  /** Answers the CI reads: `api` paths plus the runs list and each run's jobs; records every command line. */
+  function ci(h: ReturnType<typeof host>, api: Record<string, unknown>, runs: Record<string, unknown>[] = [],
+    jobsByRun: Record<string, Record<string, unknown>[]> = {}): string[] {
+    const lines: string[] = []
+    vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+      lines.push(args.join(' '))
+      if (args[0] === 'actions') return JSON.stringify(args[1] === 'job' ? (jobsByRun[args[3] ?? ''] ?? []) : runs)
+      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\/?/, '').split('?')[0]!
+      if (!(path in api)) throw new Error(`unmocked path: ${path}`)
+      return JSON.stringify(api[path])
+    })
+    return lines
+  }
+  const state = (h: ReturnType<typeof host>) => h.store.get(KV.gitcode.branchCi)
+  it('baselines the first observation, however red, and caches the failed run', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    expect(state(h)).toEqual({ branch: 'main', failures: ['Check'], revision: 0,
+      runs: { 'wf-ci': { id: 'r1', jobs: [{ name: 'Check', id: 'j1' }] } } })
+  })
+  it('triggers on each change of the failing set, with revision-numbered ids, the log pointer, and the thread fact', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem({ status: 'COMPLETED' })])
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(h.receive).toHaveBeenCalledTimes(1)
+    const trigger = h.receive.mock.calls[0]![0]!
+    expect(trigger.id).toBe(key('gitcode-ci', 'branch:main', '1'))
+    expect(trigger.threads).toEqual([{ source: SOURCE, id: 'ci:main' }])
+    expect(trigger.meta).toMatchObject({ ci: true, branch: 'main', sha: HEAD, revision: 1, runNumber: '3', runId: 'r1' })
+    expect(trigger.text).toContain('Check')
+    expect(trigger.text).toContain('gc actions job log r1 j1 -R infra-test/gctest1')
+    expect(trigger.url).toBe(`https://gitcode.com/infra-test/gctest1/commits/detail/${HEAD}`)
+    expect(h.store.threads.get('gitcode:ci:main')?.meta).toMatchObject({ facts: { ci: { value: '1 failing' } } })
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r2', run_number: 4 })], { r2: [jobItem({ id: 'j2', name: 'Lint' })] })
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r3', run_number: 5, status: 'COMPLETED' })])
+    await pollRound(h.ctx)
+    expect(h.receive.mock.calls.map(([trigger]) => trigger.id)).toEqual([
+      key('gitcode-ci', 'branch:main', '1'), key('gitcode-ci', 'branch:main', '2'), key('gitcode-ci', 'branch:main', '3')])
+    expect(h.receive.mock.calls.at(-1)![0]!.text).toContain('recovered')
+    expect(h.receive.mock.calls.at(-1)![0]!.text).toContain('Lint')
+  })
+  it('retains the previous failures while runs are in flight, and reads no jobs for an unchanged failed run', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r2', run_number: 4, status: 'RUNNING' })])
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    expect(state(h)!.failures).toEqual(['Check'])
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r2', run_number: 4 })], { r2: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    const lines = ci(h, repoApi(), [runItem({ workflow_run_id: 'r2', run_number: 4 })], { r2: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(lines.filter(line => line.startsWith('actions job'))).toEqual([])
+    expect(state(h)!.runs).toEqual({ 'wf-ci': { id: 'r2', jobs: [{ name: 'Check', id: 'j1' }] } })
+  })
+  it('starts afresh when the default branch is renamed, without a trigger', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
+    await pollRound(h.ctx)
+    ci(h, { '': { full_name: 'infra-test/gctest1', default_branch: 'dev' }, 'commits/dev': { sha: 'fff0000000000000000000000000000000000000' } },
+      [runItem({ workflow_run_id: 'r9', run_number: 9, head_branch: 'dev', head_sha: 'fff0000000000000000000000000000000000000' })], { r9: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    expect(state(h)).toEqual({ branch: 'dev', failures: ['Check'], revision: 0,
+      runs: { 'wf-ci': { id: 'r9', jobs: [{ name: 'Check', id: 'j1' }] } } })
+  })
+  it('clears the baseline when the switch goes off, keeps the revision, and continues after re-enabling', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem({ status: 'COMPLETED' })])
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(state(h)!.revision).toBe(1)
+    const off = { sources: { gitcode: { enabled: true, config: { ...quiet, observeCi: false } } },
+      policy: { sources: { gitcode: { allowed: [{ id: 'alice' }] } } } }
+    h.store.saveSettings(SettingsSchema.parse(off))
+    ci(h, repoApi(), [])
+    await pollRound(h.ctx)
+    expect(state(h)).toEqual({ revision: 1 })
+    h.store.saveSettings(SettingsSchema.parse({ ...off, sources: { gitcode: { enabled: true, config: { ...quiet, observeCi: true } } } }))
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r4', run_number: 6, status: 'COMPLETED' })])
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r5', run_number: 7 })], { r5: [jobItem()] })
+    await pollRound(h.ctx)
+    expect(h.receive).toHaveBeenCalledTimes(2)
+    expect(h.receive.mock.calls.at(-1)![0]!.id).toBe(key('gitcode-ci', 'branch:main', '2'))
+  })
+  it('aggregates each workflow\'s newest run at the branch HEAD, not just the newest run', async () => {
+    const h = host({ ...quiet, observeCi: true })
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r0', status: 'COMPLETED' }),
+      runItem({ workflow_id: 'wf-lint', workflow_name: 'Lint', workflow_run_id: 'r00', run_number: 2, status: 'COMPLETED' })])
+    await pollRound(h.ctx)
+    ci(h, repoApi(), [runItem({ workflow_run_id: 'r1' }),
+      runItem({ workflow_id: 'wf-lint', workflow_name: 'Lint', workflow_run_id: 'r2', run_number: 4 })],
+      { r1: [jobItem()], r2: [jobItem({ id: 'j2', name: 'Lint' })] })
+    await pollRound(h.ctx)
+    expect(h.receive).toHaveBeenCalledTimes(1)
+    expect(state(h)!.failures).toEqual(['Check', 'Lint'])
+    expect(h.receive.mock.calls[0]![0]!.text).toContain('Lint')
+  })
+  it('fails the round when the repository reports no default branch, while the streams still run', async () => {
+    const h = host({ observeIssues: true, observeCi: true })
+    ci(h, { '': { full_name: 'infra-test/gctest1' }, issues: [], 'issues/comments': [] })
+    await expect(pollRound(h.ctx)).rejects.toThrow('default branch CI')
+    expect(sinceOf(h)).toBeDefined()
   })
 })
