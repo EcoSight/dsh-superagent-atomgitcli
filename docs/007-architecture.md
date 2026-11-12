@@ -417,6 +417,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/feishu-read.spec.ts`, `tests/github-read.spec.ts` | Feishu and GitHub reads |
 | `tests/gitcode-schemas.spec.ts` | GitCode v5 schemas against captured endpoint fixtures |
 | `tests/gitcode-read.spec.ts` | GitCode conversation and discussion reads |
+| `tests/gitcode-m2.spec.ts` | M2 at mock level: a mention becomes a ticket, a reported PR binds it, and its merge ends it |
 | `tests/gitcode.spec.ts` | The GitCode Source: account resolution and Trigger translation (polling, channel and kind land with their tasks) |
 | `tests/admission-context.spec.ts`, `tests/feishu-image.spec.ts` | The Thread window of assessments, and Feishu image reads |
 | `tests/assessment.spec.ts` | What the MasterAssessor keeps per Eval, and when it lets go |
