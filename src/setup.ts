@@ -23,6 +23,12 @@ export const SETUP_PROBLEMS = {
   gitcodeNoAccount: ['gitcode', 'The agent GitCode CLI did not report a GitCode account.'],
   gitcodeRepositoryUnreadable: ['gitcode', '@{account} cannot read {repository}.'],
   gitcodeRepositoryUnreported: ['gitcode', 'The agent GitCode CLI did not return {repository}.'],
+  gitcodeRepositoryUnset: ['gitcode', 'The GitCode Source names no repository.'],
+  gitcodeCliUnset: ['gitcode', 'The agent GitCode CLI is not set.'],
+  gitcodeCliMissing: ['gitcode', 'The agent GitCode CLI was not found.'],
+  gitcodeRepositoryReadOnly: ['gitcode', '@{account} cannot push to {repository}.'],
+  githubCliFailed: ['github', 'The optional GitHub CLI does not work.'],
+  githubNoAccount: ['github', 'The optional GitHub CLI did not report a GitHub account.'],
 } as const satisfies Record<string, readonly [SetupPlace, string]>
 export type SetupCode = keyof typeof SETUP_PROBLEMS
 export interface SetupProblem { place: SetupPlace; code: SetupCode; values: Record<string, string>; detail: string }

@@ -48,6 +48,7 @@ export interface HttpHost {
   readonly setupProblem?: SetupProblem | undefined
   readonly feishuProblem?: SetupProblem | undefined
   readonly gitcodeProblem?: SetupProblem | undefined
+  readonly githubProblem?: SetupProblem | undefined
   configured(): boolean
   links(): LinkTarget
   ticketEnvironment(ticket: Ticket): Variable[]
@@ -100,8 +101,10 @@ function setupView(runtime: HttpHost) {
   return {
     machine: machineView(runtime.machine), problem: runtime.setupProblem ?? null, feishuProblem: runtime.feishuProblem ?? null,
     gitcodeProblem: runtime.gitcodeProblem ?? null,
-    accounts: resolved ? { repository: resolved.repository, agent: resolved.github.login,
-      gitcode: resolved.gitcode ? { login: resolved.gitcode.login, repository: resolved.gitcode.repository } : null,
+    githubProblem: runtime.githubProblem ?? null,
+    accounts: resolved ? { repository: resolved.repository, agent: resolved.gitcode.login,
+      github: resolved.github ? { login: resolved.github.login } : null,
+      gitcode: { login: resolved.gitcode.login, repository: resolved.gitcode.repository },
       feishu: resolved.feishu ? { appId: resolved.feishu.appId, brand: resolved.feishu.brand, botId: resolved.feishu.botId, name: resolved.feishu.name } : null } : null,
   }
 }
@@ -114,14 +117,19 @@ export function stateView(runtime: HttpHost) {
 }
 const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources: runtime.sources, links: runtime.links() })
 const setupState = (runtime: HttpHost): SetupState => ({ deployment: runtime.configured() ? runtime.deployment : undefined,
-  problem: runtime.setupProblem, feishuProblem: runtime.feishuProblem, gitcodeProblem: runtime.gitcodeProblem })
+  problem: runtime.setupProblem, feishuProblem: runtime.feishuProblem, gitcodeProblem: runtime.gitcodeProblem, githubProblem: runtime.githubProblem })
 export type StateView = ReturnType<typeof stateView>
 /** Builds a ticket's detail view; `environment` is empty while waiting for setup because it requires the resolved deployment. */
 function ticketPage(runtime: HttpHost, id: string) {
   const detail = ticketDetail(views(runtime), id), ticket = runtime.store.tickets.get(id)
   if (!detail || !ticket) throw new RouteError(404, 'Ticket not found')
-  return { ...detail, environment: runtime.configured() ? runtime.ticketEnvironment(ticket) : [] }
+  // The panel shows the ticket's environment except the GitCode commit email: the account's own address is private
+  // (the plan's global constraint), while worker environments and prompts keep the real value.
+  const environment = runtime.configured() ? runtime.ticketEnvironment(ticket).map(maskEmail) : []
+  return { ...detail, environment }
 }
+const maskEmail = (variable: Variable): Variable =>
+  variable.key === 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL' ? { ...variable, value: '<hidden>' } : variable
 export type TicketPageView = ReturnType<typeof ticketPage>
 function promptsView(runtime: HttpHost, revision: number | undefined, offset: number) {
   const current = runtime.prompts.current()
@@ -159,7 +167,7 @@ function routes(runtime: HttpHost): Routes {
   return {
     'GET state': () => stateView(runtime),
     'GET overview': () => overview(views(runtime), runtime.health, policyVersion(store.settings()),
-      executorLoad(store, runtime.executor.activeCount()), runtime.setupProblem ?? runtime.feishuProblem ?? runtime.gitcodeProblem),
+      executorLoad(store, runtime.executor.activeCount()), runtime.setupProblem ?? runtime.feishuProblem ?? runtime.gitcodeProblem ?? runtime.githubProblem),
     'GET search': ({ query }) => search(views(runtime), query.q ?? '', runtime.sourceLinks),
     'GET sources': () => sourcesStatus(views(runtime), runtime.health, setupState(runtime)),
     'GET settings': () => settingsView(store, runtime.sources, runtime.health, setupState(runtime), runtime.machine.stateDir),
