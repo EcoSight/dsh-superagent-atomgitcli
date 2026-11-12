@@ -366,11 +366,23 @@ describe('gitcode kind assembly', () => {
     const observing = GitcodeConfigSchema.parse({ observeIssues: true })
     expect(scope({ meta: { kind: 'issue' } }, observing)).toEqual({ listened: true, observed: true, row: 'issues' })
   })
-  it('offers the three admission rows with cells following the observe switches', () => {
+  it('scopes a branch-CI event to the ci row, following the observeCi switch', () => {
+    const scope = gitcodeKind.scope!
+    expect(scope({ meta: { ci: true } }, GitcodeConfigSchema.parse({}))).toEqual({ listened: true, observed: true, row: 'ci' })
+    expect(scope({ meta: { ci: true } }, GitcodeConfigSchema.parse({ observeCi: false }))).toEqual({ listened: true, observed: false, row: 'ci' })
+  })
+  it('offers the admission rows with cells following the observe switches, CI last', () => {
     const rows = gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({}))
-    expect(rows.map(row => row.id)).toEqual(['issues', 'pulls', 'comments'])
+    expect(rows.map(row => row.id)).toEqual(['issues', 'pulls', 'comments', 'ci'])
     expect(rows[2]).toMatchObject({ id: 'comments', cells: { listedUnaddressed: true, unlistedAddressed: true, unlistedUnaddressed: true } })
     expect(rows[0]).toMatchObject({ cells: { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false } })
+    // CI has no sender: only the unlisted unaddressed cell applies, displayed as received while the switch is on.
+    expect(rows[3]).toMatchObject({ id: 'ci', note: { zh: '接收' }, cells: { listedUnaddressed: false, unlistedAddressed: false, unlistedUnaddressed: true } })
+    expect(gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({ observeCi: false }))[3]).toMatchObject({ note: { zh: '不接收' }, cells: { unlistedUnaddressed: false } })
+  })
+  it('observes the default branch CI by default and registers the switch', () => {
+    expect(GitcodeConfigSchema.parse({}).observeCi).toBe(true)
+    expect(gitcodeKind.fields.map(field => field.key)).toContain('observeCi')
   })
   it('finds both threads of a number reference, and exact threads from URLs', () => {
     expect(gitcodeKind.find!('#12')).toEqual({ threads: ['gitcode:issue:12', 'gitcode:pull:12'], terms: [] })

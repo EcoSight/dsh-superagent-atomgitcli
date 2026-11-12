@@ -20,6 +20,8 @@ export const GitcodeConfigSchema = GitcodeAccountSchema.extend({
   observeIssues: z.boolean().default(false), observePulls: z.boolean().default(false),
   // No notifications API exists on GitCode, so the comment stream is the mention channel and defaults to on (RFC D3).
   observeComments: z.boolean().default(true),
+  // The default branch's pipeline is watched by default too (P4): a failure is the autonomous-fix trigger.
+  observeCi: z.boolean().default(true),
 }).strict()
 export type GitcodeConfig = z.infer<typeof GitcodeConfigSchema>
 const OBSERVED = { issues: 'observeIssues', pulls: 'observePulls', comments: 'observeComments' } as const
@@ -45,10 +47,13 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
       hint: { zh: '打开后，没有 @ 智能体的新 PR 也会收到，由策略的接收表决定是否成为候选。', en: 'New pull requests that do not mention the agent are received too, and the Policy\'s admission table decides whether they become candidates.' } },
     { key: 'observeComments', type: 'switch', label: { zh: '接收仓库里的评论', en: 'Receive comments in the repository' },
       hint: { zh: 'GitCode 没有账号通知，评论流是 @ 的来源，默认打开。策略的接收表决定哪些评论成为候选。', en: 'GitCode has no account notifications, so the comment stream is where mentions arrive; it is on by default. The Policy\'s admission table decides which comments become candidates.' } },
+    { key: 'observeCi', type: 'switch', label: { zh: '接收默认分支的 CI', en: 'Receive the default branch\'s CI' },
+      hint: { zh: '默认分支的流水线失败与恢复会收到，由策略的接收表决定是否成为候选。GitCode 没有通知，默认打开。', en: 'Failures of the default branch\'s pipeline, and its recovery, are received; the Policy\'s admission table decides whether they become candidates. GitCode has no notifications, so it is on by default.' } },
   ],
   health: [SOURCE],
   // A comment joins the comments row; an issue or pull joins its own; everything is listened to.
   scope: ({ meta }, config) => {
+    if (meta.ci === true) return { listened: true, observed: config.observeCi, row: 'ci' }
     if (meta.commentId != null) return { listened: true, observed: config.observeComments, row: 'comments' }
     if (meta.kind === 'issue') return { listened: true, observed: config.observeIssues, row: 'issues' }
     if (meta.kind === 'pull') return { listened: true, observed: config.observePulls, row: 'pulls' }
@@ -84,7 +89,11 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
         ({ id, label, note: note(observed), cells: { listedUnaddressed: !!observed, unlistedAddressed: true, unlistedUnaddressed: !!observed } })
       return [row('issues', { zh: '新 Issue', en: 'New Issues' }, config.observeIssues),
         row('pulls', { zh: '新 PR', en: 'New pull requests' }, config.observePulls),
-        row('comments', { zh: '评论', en: 'Comments' }, config.observeComments)]
+        row('comments', { zh: '评论', en: 'Comments' }, config.observeComments),
+        // CI has no sender, so only the cell of a sender off the list who does not address the agent applies.
+        { id: 'ci', label: { zh: '默认分支的 CI', en: 'Default branch CI' },
+          note: config.observeCi ? { zh: '接收', en: 'Received' } : { zh: '不接收', en: 'Not received' },
+          cells: { listedUnaddressed: false, unlistedAddressed: false, unlistedUnaddressed: !!config.observeCi } }]
     },
   },
   environment: {
