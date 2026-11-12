@@ -510,3 +510,29 @@ describe('gitcode pull binding', () => {
     h.store.close()
   })
 })
+
+describe('gitcode execution environment', () => {
+  const deployment = testDeployment()
+  const pull = pullTrigger({ id: 2, number: '15', title: 'Fix', state: 'open', body: '', user: { login: 'carol' },
+    html_url: 'https://gitcode.com/acme/widgets/merge_requests/15' }, 'agent-bot')
+  const issueTriggerValue = issueTrigger({ id: 1, number: '15', title: 'Fix the leak', state: 'open', body: 'x', user: { login: 'alice' },
+    created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z', html_url: 'https://gitcode.com/acme/widgets/issues/15' }, 'agent-bot')
+  const feishuTrigger = { threads: [{ source: 'feishu', id: 'oc_1:om_1' }], meta: {} } as unknown as Trigger
+  it('names the pull of a pull trigger through the merge-requests head ref', () => {
+    const values = gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: pull })
+    expect(values).toMatchObject({ DSH_SUPERAGENT_GITCODE_REPOSITORY: 'acme/widgets', DSH_SUPERAGENT_GITCODE_ACCOUNT: 'agent-bot',
+      DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL: 'agent-bot@example.invalid', DSH_SUPERAGENT_GITCODE_NUMBER: '15',
+      DSH_SUPERAGENT_GITCODE_PR_HEAD: 'refs/merge-requests/15/head' })
+  })
+  it('names an issue trigger without a pull head, and empties the ticket fields off-Source', () => {
+    expect(gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: issueTriggerValue }))
+      .toMatchObject({ DSH_SUPERAGENT_GITCODE_NUMBER: '15', DSH_SUPERAGENT_GITCODE_PR_HEAD: '' })
+    expect(gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: feishuTrigger }))
+      .toMatchObject({ DSH_SUPERAGENT_GITCODE_NUMBER: '', DSH_SUPERAGENT_GITCODE_PR_HEAD: '',
+        DSH_SUPERAGENT_GITCODE_REPOSITORY: 'acme/widgets' })
+  })
+  it('declares the five variables with their descriptions', () => {
+    expect(gitcodeKind.environment!.variables.map(variable => variable.key)).toEqual(['DSH_SUPERAGENT_GITCODE_REPOSITORY',
+      'DSH_SUPERAGENT_GITCODE_ACCOUNT', 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL', 'DSH_SUPERAGENT_GITCODE_NUMBER', 'DSH_SUPERAGENT_GITCODE_PR_HEAD'])
+  })
+})
