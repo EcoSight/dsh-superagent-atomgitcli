@@ -7,7 +7,7 @@ import { conversationPage, gitcodeThreadContext } from '../src/sources/gitcode-r
 import { GitcodeConfigSchema } from '../src/sources/gitcode.ts'
 
 const config = GitcodeConfigSchema.parse({})
-const commands = new Commands(() => testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }),
+const commands = new Commands(() => testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } }),
   {}, new AbortController().signal)
 afterEach(() => vi.restoreAllMocks())
 /** Mocks the gc CLI by path; an unmapped path fails the test loudly. */

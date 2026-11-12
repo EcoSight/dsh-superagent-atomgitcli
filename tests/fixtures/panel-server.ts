@@ -114,7 +114,8 @@ export let server: PanelServer
 
 function resolved() {
   const accounts = server.setup.accounts
-  return accounts ? testDeployment({ repository: accounts.repository, github: { cli: '/bin/false', login: accounts.agent, noreply: '' },
+  return accounts ? testDeployment({ repository: accounts.repository, github: accounts.github ? { cli: '/bin/false', login: accounts.github.login, noreply: '' } : undefined,
+    gitcode: { cli: '/bin/gc-agent', login: accounts.agent, repository: accounts.repository, email: 'agent-bot@example.invalid' },
     ...accounts.feishu ? { feishu: { cli: '/bin/false', ...accounts.feishu } } : { feishu: undefined } }) : undefined
 }
 /** Default source health: paused during setup; Feishu defaults to `socket closed` unless overridden or paused by setup. */
@@ -240,7 +241,7 @@ function initial(): PanelServer {
     sources: { feishu: { enabled: true, config: { cli: 'lark-bot', chats: [{ chatId: 'oc_team', listen: 'mentions' }],
       directMessages: true } },
       github: { enabled: true, config: { repository: 'acme/widgets', cli: 'gh-agent' } },
-      gitcode: { enabled: true, config: { repository: 'infra-test/gctest1', cli: 'gc-agent' } } },
+      gitcode: { enabled: true, config: { repository: 'acme/widgets', cli: 'gc-agent' } } },
     executor: { blockedCommands: ['gh-personal'] },
   })
   const ended = ticketSummary({ id: 't0', title: '旧工单', state: 'ended', actions: { retry: false, stop: false },
@@ -251,7 +252,8 @@ function initial(): PanelServer {
   return {
     health: {}, down: false, pending: 0, opened: [], requests: [], misuse: [], queued: new Set(), dropped: [], failing: [],
     setup: { machine: MACHINE, problem: null, feishuProblem: null, gitcodeProblem: null,
-      accounts: { repository: 'acme/widgets', agent: 'agent-bot', gitcode: null, feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
+      accounts: { repository: 'acme/widgets', agent: 'agent-bot', github: null,
+        gitcode: { login: 'agent-bot', repository: 'acme/widgets' }, feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',
         name: 'Widgets Bot' } } },
     settings, revisions: { policy: 3, eval: 1, executor: 0 },
     prompts: { masterId: 'master', sections: TEAM_SECTIONS, skillName: SKILL_NAME.source, builtin: ['feishu', 'github'],

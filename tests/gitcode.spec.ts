@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Engine, key, type Assessor, type Executor, type Follow, type OutboundMessage, type Ticket, type Trigger } from '../src/core/index.ts'
 import { gitcodeLink, sendGitcode } from '../src/sources/gitcode-channel.ts'
 import { claimPull, observePull, pullOf, pullEndNotices, type Pull } from '../src/sources/gitcode-pull.ts'
-import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
+import { SETUP_FIELDS } from '../src/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
@@ -92,29 +92,12 @@ describe('gitcode trigger translation', () => {
   })
 })
 
-describe('gitcode account resolution', () => {
-  const machine = testMachine()
-  const probeOf = (login: string, fullName: string) => async (argv: string[]) =>
-    argv[2] === 'user' ? JSON.stringify({ login }) : JSON.stringify({ full_name: fullName })
-  it('stays undefined while the source is unconfigured', async () => {
-    expect(await resolveGitcodeAccount(machine, {}, probeOf('x', 'y'))).toBeUndefined()
-    expect(await resolveGitcodeAccount(machine, { repository: 'a/b' }, probeOf('x', 'y'))).toBeUndefined()
-    expect(await resolveGitcodeAccount(machine, { cli: '/bin/sh' }, probeOf('x', 'y'))).toBeUndefined()
-  })
-  it('resolves the login and the canonical repository name', async () => {
-    expect(await resolveGitcodeAccount(machine, { repository: 'Infra-Test/gctest1', cli: '/bin/sh' }, probeOf('agent-bot', 'infra-test/gctest1')))
-      .toEqual({ cli: '/bin/sh', login: 'agent-bot', repository: 'infra-test/gctest1' })
-  })
-  it('throws a setup error placed on the gitcode source when its CLI or account fails', async () => {
-    const failing = async (): Promise<string> => { throw new Error('nope') }
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, failing)).rejects.toMatchObject({ place: 'gitcode' })
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('', 'a/b'))).rejects.toMatchObject({ place: 'gitcode' })
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('agent-bot', ''))).rejects.toMatchObject({ place: 'gitcode' })
-  })
-  it('registers its setup fields and the optional deployment account', () => {
+describe('gitcode deployment fields', () => {
+  it('registers its setup fields and the mandatory deployment account', () => {
     expect(SETUP_FIELDS.gitcode).toEqual(['repository', 'cli'])
-    expect(testDeployment({ gitcode: { cli: '/bin/sh', login: 'agent-bot', repository: 'a/b' } }).gitcode?.login).toBe('agent-bot')
-    expect(testDeployment().gitcode).toBeUndefined()
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b', email: 'agent-bot@example.invalid' } })
+    expect(deployment.gitcode.login).toBe('agent-bot')
+    expect(deployment.repository).toBe('acme/widgets')
   })
 })
 function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
@@ -128,7 +111,7 @@ function host(config: Record<string, unknown> = { observeIssues: true, observePu
   const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
   const outbox = { send: (): void => {}, status: () => undefined, withdraw: (): void => {} }
   const engine = new Engine({ repo: store, scope: sources, policy: () => settingsPolicy(store.settings(), sources), assessor, executor, outbox })
-  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
   const commands = new Commands(() => deployment, {}, new AbortController().signal)
   const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
   const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
@@ -168,6 +151,7 @@ const thread = (h: ReturnType<typeof host>, id: string, meta: Record<string, unk
   h.store.threads.save({ key: `gitcode:${id}`, ref: { source: SOURCE, id }, createdAt: new Date(Date.now() - 3600_000).toISOString(),
     subscriptions: ['ticket'], correlated: [], pending: [], meta })
 }
+
 describe('gitcode repository streams', () => {
   it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
     const h = host()
@@ -281,7 +265,7 @@ describe('gitcode subscribed threads', () => {
 describe('gitcode channel', () => {
   /** A Commands instance bound to a GitCode account, recording every argv it runs. */
   function channelHost(answer: () => string) {
-    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
     const commands = new Commands(() => deployment, {}, new AbortController().signal)
     const calls: string[][] = []
     vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
@@ -329,7 +313,7 @@ describe('gitcode channel', () => {
     await expect(sendGitcode(broken, message('issue', '31'))).rejects.toThrow('500')
   })
   it('links threads through the GitCode repository, and names review discussions', () => {
-    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }
+    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } }
     expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
     expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
     expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
@@ -358,9 +342,9 @@ describe('gitcode kind assembly', () => {
     expect(gitcodeKind.find!('unrelated')).toEqual({ threads: [], terms: [] })
   })
   it('names the resolved account as the cli fact', () => {
-    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b' } })).cli)
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b', email: 'agent-bot@example.invalid' } })).cli)
       .toMatchObject({ zh: expect.stringContaining('agent-bot') })
-    expect(gitcodeKind.facts!(testDeployment())).toEqual({})
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: undefined }))).toEqual({})
   })
   it('reports setupPending and reads nothing while setup has not resolved', async () => {
     const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
@@ -415,7 +399,7 @@ describe('gitcode account problem visibility', () => {
     const sources = new SourceRegistry(() => store.settings(), board)
     sources.register(gitcodeKind)
     const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
-      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      commands: new Commands(() => testDeployment({ gitcode: undefined }), {}, new AbortController().signal), sources, deployment: testDeployment({ gitcode: undefined }),
       ready: Promise.resolve(), configured: () => true, receive: (): 'stored' => 'stored',
       gitcodeProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
     await pollRound(sourceContextOf(parts, gitcodeKind))
