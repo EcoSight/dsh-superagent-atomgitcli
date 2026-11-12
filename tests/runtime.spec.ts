@@ -1082,15 +1082,17 @@ it('passes team text with template braces to every Session literally, without re
   }
 })
 
-it('leaves auto-merge to the delivery requirements, with the agent\'s own gh and the line threshold', async () => {
+it('leaves merging to people: no auto-merge, no merge account, in the delivery requirements', async () => {
   const { ticket } = await acceptedTicket()
   expect(runtime.ticketEnvironment(ticket).map(variable => variable.key)).not.toContain('DSH_SUPERAGENT_GITHUB_MERGE_ACCOUNT')
   expect(ticket.mandate).not.toHaveProperty('autoMergeLineLimit')
   const delivery = runtime.prompts.current().config.delivery
-  expect(delivery).toContain('it changes fewer than 200 lines (additions plus deletions);')
-  // Auto-merge is never enabled as the agent account; only a merge CLI the section names enables it.
-  expect(delivery).toContain('Never enable auto-merge as the agent account')
-  expect(delivery).toContain('<merge CLI> pr merge <number> --auto --merge --match-head-commit <sha>')
+  // D6: a person merges every PR; no threshold, no merge CLI, and reviewers are thanked in the description (D10).
+  expect(delivery).toContain('A person merges every PR')
+  expect(delivery).not.toMatch(/fewer than \d+ lines/)
+  expect(delivery).not.toContain('<merge CLI>')
+  // The prohibition names the trailers; what must be gone is the crediting INSTRUCTION.
+  expect(delivery).not.toContain('git filter-branch')
   expect(runtime.prompts.preview(runtime.prompts.current().config).worker).not.toContain('gh-merge')
 })
 
@@ -1149,13 +1151,12 @@ it('runs a GitHub-only deployment: the GitHub part of the Policy decides alone, 
 })
 
 
-it('credits each human reviewer once in the default delivery requirements on every commit of the PR, never with an empty commit', async () => {
+it('thanks human reviewers in the PR description instead of rewriting commits (D10: crediting is gone)', async () => {
   const delivery = runtime.prompts.current().config.delivery
-  expect(delivery).toContain('Co-authored-by: <name or login> <id+login@users.noreply.github.com>')
-  expect(delivery).toContain('on every commit of the PR branch')
-  expect(delivery).toContain('git filter-branch -f --msg-filter')
-  expect(delivery).toContain('Never push an empty commit to credit a reviewer.')
-  expect(delivery).toContain('Do not credit bots')
+  expect(delivery).toContain('Thank each human reviewer by name once in the PR description')
+  expect(delivery).toContain('do not rewrite commit messages or add Co-authored-by trailers')
+  expect(delivery).not.toContain('git filter-branch')
+  expect(delivery).not.toContain('users.noreply.github.com')
 })
 
 it('shows a failed reply as a problem with its attempts, an error of the reply effects after three, until it is withdrawn', async () => {
