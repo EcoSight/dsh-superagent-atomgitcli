@@ -69,3 +69,57 @@ export const gitcodeThreadContext: ThreadContext<GitcodeConfig> = {
     return { messages: page.messages, next: page.next ?? undefined, body: { messages: page.messages } }
   },
 }
+
+/** Reads the `gitcode/` resources workers and the main session address on demand: an Issue or PR, a page of its comments, or a review discussion. */
+export async function readGitcode(commands: Commands, resource: string): Promise<unknown> {
+  const pullDetail = /^gitcode\/pulls\/([1-9]\d*)\/?$/.exec(resource)
+  if (pullDetail) {
+    const detail = await api(commands, `pulls/${pullDetail[1]}`, GitcodePullSchema)
+    return { number: detail.number, title: detail.title, state: detail.state, ...detail.merged_at ? { merged: true } : {},
+      ...detail.draft ? { draft: true } : {}, ...detail.head && detail.base ? { head: detail.head.ref, base: detail.base.ref } : {},
+      id: detail.html_url, from: detail.user.login, at: detail.created_at ?? '', text: detail.body ?? '', url: detail.html_url }
+  }
+  const issueDetail = /^gitcode\/issues\/([1-9]\d*)\/?$/.exec(resource)
+  if (issueDetail) {
+    const detail = await api(commands, `issues/${issueDetail[1]}`, GitcodeIssueSchema)
+    return { number: detail.number, title: detail.title, state: detail.state, id: detail.html_url,
+      from: detail.user.login, at: detail.created_at ?? '', text: `${detail.title}\n\n${detail.body ?? ''}`, url: detail.html_url }
+  }
+  if (/\/reviews(\/?|\/\d+)$/.test(resource)) throw new Error('GitCode has no review list: reviews are write-only and not read as a resource')
+  if (/\/checks(\/?|\/\d+)$/.test(resource)) throw new Error('GitCode CI arrives through P4 pipelines, not as a resource')
+  const match = /^gitcode\/(issues|pulls)\/([1-9]\d*)\/(comments|thread)(?:\/([1-9]\d*))?$/.exec(resource)
+  if (!match) throw new Error(`Unknown GitCode resource: ${resource}; use gitcode/issues/<n>, gitcode/pulls/<n>, or append /comments/<page> or /thread/<comment-id>`)
+  const [, kind, number, section, argument] = match
+  if (kind === 'issues' && (section === 'thread' || argument && section === 'comments')) {
+    // Issues have no review threads; their comments are the conversation pages readGitcode already serves.
+    throw new Error('Review threads require a pull request')
+  }
+  if (section === 'thread') {
+    if (!argument) throw new Error('Name the review thread by one of its comments: gitcode/pulls/<number>/thread/<comment-id>')
+    // The resource names a comment; its discussion_id names the thread it belongs to.
+    const items: GitcodeComment[] = []
+    for (let page = 1; ; page++) {
+      const body = await api(commands, `pulls/${number}/comments?direction=desc&per_page=100&page=${page}`, z.array(z.unknown()))
+      items.push(...validItems(GitcodeCommentSchema, body))
+      if (body.length < 100) break
+    }
+    const comment = items.find(item => String(item.id) === argument)
+    if (!comment) throw new Error('No review comment of this PR has that id')
+    const messages = await discussionMessages(commands, number!, comment.discussion_id ?? String(comment.id))
+    if (!messages.length) throw new Error('No review comment of this PR has that discussion')
+    return { messages }
+  }
+  // A comments page lists comments only, like GitHub's resource pages; the description leads the assessment context instead.
+  const page = argument ? Number(argument) : 1
+  const listed = await api(commands, `${kind}/${number}/comments?direction=desc&per_page=20&page=${page}`, z.array(z.unknown()))
+  const comments = validItems(GitcodeCommentSchema, listed).reverse()
+  const firstOf = new Map<string, string>()
+  for (const comment of comments) if (comment.discussion_id && !firstOf.has(comment.discussion_id)) firstOf.set(comment.discussion_id, String(comment.id))
+  const messages = comments.map(comment => {
+    const root = comment.discussion_id ? firstOf.get(comment.discussion_id) : undefined
+    return { id: String(comment.id), from: comment.user.login, at: comment.created_at ?? '', text: comment.body ?? '',
+      ...root && root !== String(comment.id) ? { reply_to: root } : {},
+      ...comment.diff_file ? { path: comment.diff_file, ...(comment.diff_position != null ? { line: comment.diff_position } : {}) } : {} }
+  })
+  return { messages, ...listed.length === 20 ? { next_resource: `gitcode/${kind}/${number}/comments/${page + 1}` } : {} }
+}
