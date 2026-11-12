@@ -105,3 +105,45 @@ export function commentTrigger(comment: GitcodeComment, ref: { kind: 'issue' | '
       ...(comment.discussion_id ? { discussionId: comment.discussion_id } : {}),
       ...comment.diff_file ? { path: comment.diff_file, line: comment.diff_position ?? null } : {} } }
 }
+
+/** A pipeline run as the Actions run list returns it; `status` spans COMPLETED/RUNNING/FAILED/CANCELED/IGNORED/PAUSED/SUSPEND. */
+export const GitcodeRunSchema = z.looseObject({
+  workflow_run_id: z.string(), workflow_id: z.string(), workflow_name: z.string().nullish(),
+  status: z.string(), event: z.string().nullish(), head_branch: z.string().nullish(),
+  head_sha: z.string().nullish(), run_number: z.number() })
+export type GitcodeRun = z.infer<typeof GitcodeRunSchema>
+/** A workflow job of a pipeline run; a FAILED run's failed jobs are the pipeline's failing checks. */
+export const GitcodeJobSchema = z.looseObject({ id: z.string(), name: z.string(), status: z.string() })
+export type GitcodeJob = z.infer<typeof GitcodeJobSchema>
+/** One workflow's failing jobs, as a branch-CI summary and trigger text name them. */
+export type CiFailure = { workflow: string; runNumber: number; runId: string; jobs: { name: string; id: string }[] }
+
+/** The web page of a commit (`/commits/detail/<sha>`), the link a branch-CI trigger carries. */
+export const gitcodeCommit = (repository: string, sha: string): string => `https://gitcode.com/${repository}/commits/detail/${sha}`
+
+/**
+ * Builds a trigger for a default-branch CI transition; default-branch CI has no sender to reply to, so it has no
+ * `channel`, and its Thread (`ci:<branch>`) has no Issue or pull to read — the Trigger text is the message.
+ */
+export function branchCiTrigger(branch: string, sha: string, revision: number, run: { number: number; id: string },
+  summary: string, url: string): Trigger {
+  return { id: key('gitcode-ci', `branch:${branch}`, String(revision)), source: SOURCE,
+    threads: [{ source: SOURCE, id: `ci:${branch}` }], actor: { source: SOURCE, id: '' }, human: false,
+    at: new Date().toISOString(), text: summary, url,
+    meta: { ci: true, branch, sha, revision, runNumber: String(run.number), runId: run.id } }
+}
+
+/**
+ * The text of a default-branch CI transition: what failed (or recovered) at which commit, one line per failing
+ * workflow, and how to read the failed jobs and their logs. A recovery names the previously failing jobs instead.
+ */
+export function ciSummary(repository: string, branch: string, sha: string, failing: CiFailure[], previous: string[]): string {
+  const at = sha.slice(0, 7)
+  const lines = failing.length
+    ? [`Default-branch CI on ${branch} failed at ${at} (${failing.flatMap(item => item.jobs.map(job => job.name)).length} failing jobs).`,
+      ...failing.map(item => `- ${item.workflow} run #${item.runNumber}: ${item.jobs.map(job => job.name).join(', ')} failed`)]
+    : [`Default-branch CI on ${branch} recovered at ${at}${previous.length ? ` (previously failing: ${previous.join(', ')})` : ''}.`]
+  const job = failing[0]?.jobs[0]
+  if (job) lines.push(`Jobs: gitcode/runs/${failing[0]!.runId}; full logs: gc actions job log ${failing[0]!.runId} ${job.id} -R ${repository}`)
+  return lines.join('\n')
+}

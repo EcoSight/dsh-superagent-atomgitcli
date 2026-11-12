@@ -16,8 +16,8 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { testDeployment, testMachine } from './fixtures/deployment.ts'
-import { SOURCE, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodePage, issueTrigger, mentions, pullTrigger, threadId,
-  type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
+import { SOURCE, branchCiTrigger, ciSummary, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodeCommit, gitcodePage,
+  issueTrigger, mentions, pullTrigger, threadId, type CiFailure, type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
 
 const REPO = 'infra-test/gctest1'
 const agent = 'agent-bot'
@@ -89,6 +89,42 @@ describe('gitcode trigger translation', () => {
     expect(gitcodePage(REPO, 'issue', 15)).toBe(`https://gitcode.com/${REPO}/issues/15`)
     expect(gitcodePage(REPO, 'pull', 15)).toBe(`https://gitcode.com/${REPO}/merge_requests/15`)
     expect(threadId('issue', '15')).toBe('issue:15')
+  })
+})
+
+describe('gitcode branch CI translation', () => {
+  const sha = '7584257be844d9416cf69330fd4ba5dc9de76960'
+  const run = { number: 3, id: '8a83a5149ae24b37a563b8fefa237297' }
+  const failure: CiFailure = { workflow: 'CI', runNumber: 3, runId: run.id, jobs: [{ name: 'Check', id: '2f7f94a302c149e2964385b506f89aa3' }] }
+  it('builds a senderless branch-CI trigger with a revision-numbered id and the ci thread', () => {
+    const trigger = branchCiTrigger('main', sha, 1, run, 'summary text', gitcodeCommit(REPO, sha))
+    expect(trigger.id).toBe(key('gitcode-ci', 'branch:main', '1'))
+    expect(trigger.source).toBe(SOURCE)
+    expect(trigger.threads).toEqual([{ source: SOURCE, id: 'ci:main' }])
+    expect(trigger.actor).toEqual({ source: SOURCE, id: '' })
+    expect(trigger.human).toBe(false)
+    expect(trigger.addressed).toBeUndefined()
+    expect(trigger.channel).toBeUndefined()
+    expect(trigger.url).toBe(`https://gitcode.com/${REPO}/commits/detail/${sha}`)
+    expect(trigger.meta).toMatchObject({ ci: true, branch: 'main', sha, revision: 1, runNumber: '3', runId: run.id })
+    expect(trigger.text).toBe('summary text')
+    expect(Date.parse(trigger.at)).toBeTruthy()
+  })
+  it('summarizes a failure with the run, the failed jobs, and how to read the logs', () => {
+    const text = ciSummary(REPO, 'main', sha, [failure], [])
+    expect(text).toContain('main')
+    expect(text).toContain(sha.slice(0, 7))
+    expect(text).toContain('CI')
+    expect(text).toContain('run #3')
+    expect(text).toContain('Check')
+    expect(text).toContain(`gitcode/runs/${run.id}`)
+    expect(text).toContain(`gc actions job log ${run.id} 2f7f94a302c149e2964385b506f89aa3 -R ${REPO}`)
+  })
+  it('summarizes a recovery by naming the previously failing jobs, without a log pointer', () => {
+    const text = ciSummary(REPO, 'main', sha, [], ['Check'])
+    expect(text).toContain(sha.slice(0, 7))
+    expect(text).toContain('Check')
+    expect(text).not.toContain('gc actions job log')
   })
 })
 
