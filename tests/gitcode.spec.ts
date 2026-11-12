@@ -1,7 +1,8 @@
 /** GitCode Source: Trigger translation, polling, channel, and kind. */
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, key, type Assessor, type Executor, type OutboundMessage, type Trigger } from '../src/core/index.ts'
+import { Engine, key, type Assessor, type Executor, type Follow, type OutboundMessage, type Ticket, type Trigger } from '../src/core/index.ts'
 import { gitcodeLink, sendGitcode } from '../src/sources/gitcode-channel.ts'
+import { claimPull, observePull, pullOf, pullEndNotices, type Pull } from '../src/sources/gitcode-pull.ts'
 import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
@@ -132,7 +133,7 @@ function host(config: Record<string, unknown> = { observeIssues: true, observePu
   const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
   const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
     deployment, ready: Promise.resolve(), configured: () => true, receive }
-  return { store, engine, commands, receive, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
+  return { store, engine, commands, receive, executor, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
 }
 /** Mocks the gc CLI: routes map a path (without the repos/<owner>/<repo>/ prefix and query) to its JSON answer or a throwing function. */
 function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
@@ -438,6 +439,90 @@ describe('gitcode minor fixes', () => {
     gc(h, { 'issues/41/comments': () => { throw new CliError('HTTP 500: boom', 500) } })
     await expect(pollRound(h.ctx)).rejects.toThrow('GitCode reads failed')
     expect(h.store.threads.get('gitcode:issue:41')?.meta.pollError).toContain('500')
+    h.store.close()
+  })
+})
+
+describe('gitcode pull binding', () => {
+  const execution = (name: string) => ({ name, directory: `/w/${name}`, assignment: '' })
+  const openPull = (number: number): Pull => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
+    html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
+    head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+  const agentsPull = (number: number, ref: string): Pull =>
+    ({ ...openPull(number), user: { login: 'agent-bot' }, head: { sha: 'abc', ref, repo: { full_name: 'infra-test/gctest1' } } })
+  const endedPull = (number: number, at: string, merged = true): Pull =>
+    ({ ...openPull(number), state: merged ? 'merged' : 'closed', ...merged ? { merged_at: at } : { closed_at: at } })
+  const baseTicket = (id: string, name: string, follows: Follow[] = []): Ticket =>
+    ({ id, title: id, decisionId: `d-${id}`, mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' },
+      actor: { source: SOURCE, id: 'alice' }, scope: '' },
+      channels: [{ source: 'feishu', thread: 'feishu:oc_1', address: { chatId: 'oc_1', messageId: 'om_1' } }],
+      assignments: [{ id: 'a', state: 'running', createdAt: '' }], inputs: [], undelivered: [], follows,
+      createdAt: '', updatedAt: '', execution: execution(name), origin: { triggerId: `source-${id}`, triggerIds: [] } })
+
+  it('claims an agent PR from the ticket branch, and refuses foreign PRs and other owners', () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t1', 'fix-1'))
+    expect(claimPull(h.ctx, 't1', agentsPull(21, 'agent/fix-1'))).toBeUndefined()
+    expect(h.store.threads.get('gitcode:pull:21')?.subscriptions).toEqual(['t1'])
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(21)
+    // Another author, or a head from another repository, is not this ticket's PR.
+    expect(claimPull(h.ctx, 't1', openPull(22))).toMatch(/PR does not belong to this ticket/)
+    expect(claimPull(h.ctx, 't1', { ...agentsPull(23, 'agent/fix-1'), head: { sha: 'abc', ref: 'agent/fix-1', repo: { full_name: 'elsewhere/repo' } } }))
+      .toMatch(/PR does not belong to this ticket/)
+    // A branch PR binds at most one open ticket.
+    h.store.tickets.save(baseTicket('t2', 'fix-1'))
+    expect(claimPull(h.ctx, 't2', agentsPull(24, 'agent/fix-1'))).toBeUndefined()
+    h.store.tickets.save(baseTicket('t3', 'fix-1'))
+    expect(claimPull(h.ctx, 't3', agentsPull(24, 'agent/fix-1'))).toMatch(/already belongs to another active ticket/)
+    h.store.close()
+  })
+  it('claims the origin pull request of a ticket that started on a pull request', () => {
+    const h = host(quiet)
+    const origin = pullTrigger({ id: 2, number: '15', title: 'Fix', state: 'open', body: '', user: { login: 'carol' },
+      html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' }, 'agent-bot')
+    h.store.triggers.save(origin)
+    h.store.tickets.save({ ...baseTicket('t4', 'other'), origin: { triggerId: origin.id, triggerIds: [origin.id] } })
+    expect(claimPull(h.ctx, 't4', openPull(15))).toBeUndefined()
+    expect(pullOf(h.store.tickets.get('t4')!)).toBe(15)
+    h.store.close()
+  })
+  it('binds an observed agent PR to the unique live ticket on its branch, and ends tickets on merge', async () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t1', 'one'))
+    await observePull(h.ctx, agentsPull(9, 'agent/one'))
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(9)
+    expect(h.store.threads.get('gitcode:pull:9')?.subscriptions).toEqual(['t1'])
+    // A ticket that follows a PR moves to another only by its Executor's report.
+    await observePull(h.ctx, agentsPull(10, 'agent/one'))
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(9)
+    expect(await observePull(h.ctx, endedPull(9, '2026-09-02T00:00:00Z'))).toBe(true)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { by: 'executor', outcome: 'merged', at: '2026-09-02T00:00:00.000Z' } })
+    expect(h.executor.stop).toHaveBeenCalledOnce()
+    expect(await observePull(h.ctx, endedPull(9, '2026-09-02T00:00:00Z', false))).toBe(true)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { outcome: 'merged' } })
+    h.store.close()
+  })
+  it('keeps a ticket working on its other open PR when one of its PRs merges', async () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t3', 'fix-3'))
+    expect(claimPull(h.ctx, 't3', agentsPull(21, 'agent/fix-3'))).toBeUndefined()
+    expect(claimPull(h.ctx, 't3', agentsPull(22, 'agent/fix-3'))).toBeUndefined()
+    expect(await observePull(h.ctx, endedPull(22, '2026-09-02T00:00:00Z'))).toBe(true)
+    expect(h.store.tickets.get('t3')).toMatchObject({ follows: [{ thread: 'gitcode:pull:21', own: true },
+      { thread: 'gitcode:pull:22', own: true, closed: { at: '2026-09-02T00:00:00.000Z', outcome: 'merged' } }] })
+    expect(h.store.tickets.get('t3')).not.toHaveProperty('ended')
+    expect(pullOf(h.store.tickets.get('t3')!)).toBe(21)
+    expect(h.executor.stop).not.toHaveBeenCalled()
+    h.store.close()
+  })
+  it('notifies a merged ticket once, outside the GitCode channel, with the pull request page', () => {
+    const h = host(quiet)
+    const ticket: Ticket = { ...baseTicket('t1', 'one'), ended: { by: 'executor', outcome: 'merged', at: '2026-09-02T00:00:00Z' },
+      follows: [{ thread: 'gitcode:pull:9', own: true, closed: { at: '2026-09-02T00:00:00Z', outcome: 'merged' } }] }
+    const notices = pullEndNotices(ticket, '修一下标题', 'infra-test/gctest1')
+    expect(notices.map(notice => notice.id)).toEqual([key('pr-terminal', '9', 'feishu', JSON.stringify({ chatId: 'oc_1', messageId: 'om_1' }), 'merged')])
+    expect(notices[0]).toMatchObject({ kind: 'notice', text: expect.stringContaining('https://gitcode.com/infra-test/gctest1/merge_requests/9') })
+    expect(notices[0]!.text).toContain('已合并')
     h.store.close()
   })
 })

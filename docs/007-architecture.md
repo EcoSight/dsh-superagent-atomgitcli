@@ -376,6 +376,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/sources/gitcode.ts` | The GitCode kind and its repository-wide issue, pull and comment stream polls |
 | `src/sources/gitcode-channel.ts` | The GitCode Channel: issue and PR comments, discussion replies, marker idempotency, `sent` or `gone` |
 | `src/sources/gitcode-read.ts` | GitCode conversation pages and review-discussion reads, and `gitcodeThreadContext`, which gives them to assessments |
+| `src/sources/gitcode-pull.ts` | The GitCode pull request rules: which pull requests a ticket follows (`claimPull`, `observePull`), the closes it reports to the Engine, and `pullEndNotices`, the chat notice of a ticket that ended merged or closed |
 | `src/sources/admission-context.ts` | The bounded window an assessment starts from: the first pages of a Trigger's Thread, read through its kind, and the messages around the Trigger |
 | `src/sources/feishu-image.ts` | Reads a Feishu message's image as an attachment for the assessing Session |
 | `src/client/index.tsx` | The client plugin entry: the sidebar entry, the main panel and the page in DeepSeek Harness's Plugin Manager |

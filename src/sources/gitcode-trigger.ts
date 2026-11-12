@@ -35,8 +35,10 @@ export const GitcodePullSchema = z.looseObject({
   id: z.number(), number: numberish, iid: z.number().nullish(), title: z.string(), state: z.string(),
   body: z.string().nullish(), user: GitcodeUserSchema, created_at: z.string().nullish(), updated_at: z.string().nullish(),
   closed_at: z.string().nullish(), merged_at: z.string().nullish(), draft: z.boolean().nullish(), html_url: z.string(),
-  head: z.looseObject({ ref: z.string().nullish(), sha: z.string().nullish() }).nullish(),
-  base: z.looseObject({ ref: z.string().nullish() }).nullish(),
+  head: z.looseObject({ ref: z.string().nullish(), sha: z.string().nullish(),
+    repo: z.looseObject({ full_name: z.string().nullish() }).nullish() }).nullish(),
+  base: z.looseObject({ ref: z.string().nullish(),
+    repo: z.looseObject({ full_name: z.string().nullish() }).nullish() }).nullish(),
 })
 export type GitcodePull = z.infer<typeof GitcodePullSchema>
 /** A repository object; the canonical `full_name` resolves case differences (login and path lookups are case-insensitive). */
