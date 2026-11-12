@@ -24,7 +24,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 架构
 
-研究原型（非官方 DeepSeek 产品）：一个盯住**单个代码托管仓库**的主动式编码代理，打包为 DSH (DeepSeek Harness) bundle，Cordis 插件形态。监听 GitHub（本 fork 正在适配 GitCode，见 `rfc/0001-gitcode-adaptation.md`）与可选飞书；允许名单里的人 @ 智能体 → Eval → 工单 (Ticket) → 独立 DSH Session 执行 → Channel 回写（评论/PR）。
+研究原型（非官方 DeepSeek 产品）：一个盯住**单个代码托管仓库**的主动式编码代理，打包为 DSH (DeepSeek Harness) bundle，Cordis 插件形态。监听 GitCode（v5 + `gc`，主干；GitHub 为可选账号）与可选飞书；允许名单里的人 @ 智能体 → Eval → 工单 (Ticket) → 独立 DSH Session 执行 → Channel 回写（评论/PR）。适配全程见 `rfc/0001-gitcode-adaptation.md`（P0–P2 完成，真实 E2E 已过 M2）。
 
 **领域流**：`Source → Trigger → Thread → Eval(gate+研判) → Mandate → Ticket → Assignment(Executor) → Channel`。读 `docs/000`–`008`（按序，互相衔接）。
 
@@ -51,8 +51,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳会被服务端拒绝（**HTTP 400**，要求 `yyyy-MM-dd'T'HH:mm:ssXXX` 格式）。
 - gc 调用一律附加 `--no-interactive --no-update-check`；账号隔离用 `GC_CONFIG_DIR` wrapper 脚本（占位符方式，见第 4 条）。
 - 适配工作流：RFC 在 `rfc/`，实施计划在 `docs/superpowers/plans/`，执行 ledger 在 `.superpowers/sdd/<plan>/progress.md`。
-- CLI 侧欠账已提单：atomgit-cli/cli#641（`auth git-credential`，P2 前置）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）。
+- 问题跟踪约定（2026-11-12 定）：过程中识别的问题一律提 issue，不许只留在会话/ledger 里蒸发——dsh 自身问题提本仓（EcoSight/dsh-superagent-atomgitcli）issue；gc CLI 的问题提 gitcode.com/atomgit-cli/cli 的 issue（用户裁定：gc 的交给 gc 项目自己修）。P2 终审 8 项 Minor + SETUP.md 残留共 9 张单已落档（本仓 #3–#11）。
+- CLI 侧欠账已全部交付关闭（2026-11-12，均 status/merged+verified）：#641（`auth git-credential`，P2/Task 11 前置，已实战验证）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）、#644（讨论回复可读）、#645（PR review 状态）；交付评审的后续细化单 #646–#655 由 gc 仓流程自跟。
 
 ## 环境要求
 
-Node ^22.19 或 ≥24，pnpm；`gc`（GitCode CLI ≥0.16.0）；`gh`（GitHub 操作）；DSH 运行时（bundle 的 `engines.dsh` 约束，本机当前未装——环境级验收受此限制）。
+Node ^22.19 或 ≥24，pnpm；`gc`（GitCode CLI ≥0.17.0，含 `auth git-credential`）；`gh`（GitHub 操作）；DSH 运行时 0.2.1-rc.5 已装（profile `superagent`，端口 3082，真实 E2E 已跑通——见 RFC M2 状态）。
