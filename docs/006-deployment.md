@@ -144,7 +144,7 @@ Check dsh-superagent: run `scripts/dsh-superagent --profile superagent status` i
 
 Setup must succeed before polling or work starts. Overview lists missing requirements and links to their settings. A settings change runs setup again. If you fix something outside the application, such as CLI authentication, choose **Check again**.
 
-1. **Sources.** Set the GitCode repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gc-agent`. A new Issue, pull request or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
+1. **Sources.** Set the GitCode repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gc-agent`. A new Issue, pull request or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. The default branch's pipeline is observed as well (`observeCi`, on by default): its failing jobs and recovery are received, and with the Policy's `ci` admission cell set to `inferred` and the `ci` rule enabled — one save in Settings — a pipeline failure becomes a Ticket the agent repairs itself. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitCode accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
 3. **Execution.** The directory root and a prepare command. To give each Ticket a checkout of the repository:
 
@@ -252,6 +252,8 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | Symptom | Cause and fix |
 | --- | --- |
 | `The agent GitCode CLI is not set.` | Set the agent's CLI on the GitCode card |
+| A pipeline failure is received but never becomes a Ticket | Set the Policy's `ci` admission cell to inferred and enable the `ci` rule; the eval mode must be `auto` for inferred candidates |
+| CI is green again but the Ticket stays open | The Ticket ends with its pull request's merge (a person merges); the recovery only reports on the Ticket's Thread |
 | `The agent GitHub CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
 | `The agent GitHub CLI cannot read its account` | Sign the wrapper in with `auth login` |
 | `@… cannot read …` or `@… cannot push to …` | Give the agent account write access to the repository |
