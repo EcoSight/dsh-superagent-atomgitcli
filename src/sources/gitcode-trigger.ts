@@ -112,8 +112,9 @@ export const GitcodeRunSchema = z.looseObject({
   status: z.string(), event: z.string().nullish(), head_branch: z.string().nullish(),
   head_sha: z.string().nullish(), run_number: z.number() })
 export type GitcodeRun = z.infer<typeof GitcodeRunSchema>
-/** A workflow job of a pipeline run; a FAILED run's failed jobs are the pipeline's failing checks. */
-export const GitcodeJobSchema = z.looseObject({ id: z.string(), name: z.string(), status: z.string() })
+/** A workflow job of a pipeline run; a FAILED run's failed jobs are the pipeline's failing checks, its steps name where. */
+export const GitcodeJobSchema = z.looseObject({ id: z.string(), name: z.string(), status: z.string(),
+  steps: z.array(z.looseObject({ name: z.string().nullish(), status: z.string().nullish() })).nullish() })
 export type GitcodeJob = z.infer<typeof GitcodeJobSchema>
 /** One workflow's failing jobs, as a branch-CI summary and trigger text name them. */
 export type CiFailure = { workflow: string; runNumber: number; runId: string; jobs: { name: string; id: string }[] }
