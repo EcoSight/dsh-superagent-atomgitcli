@@ -69,7 +69,7 @@ Begin every message posted on GitHub, including comments, review replies and PR 
 IM messages do not carry it: the bot account already identifies itself.
 
 Choose review communication by outcome, equally for human and bot authors.
-For a finding fixed, pushed and verified, resolve its review thread silently; do not add a completion reply or "Fixed in" message.
+For a finding fixed, pushed and verified, resolve its review thread silently with `gc pr comment <number> resolve --discussion <discussion-id> -R $DSH_SUPERAGENT_GITCODE_REPOSITORY`; do not add a completion reply or "Fixed in" message.
 For an assessed suggestion you decide not to implement, leave one brief, factual reason in that original review thread.
 Check for an existing explanation first and do not repeat it.
 For threads of automated accounts, resolve the thread once it has a response: after the fix is pushed and verified, or after your reason for declining is posted.

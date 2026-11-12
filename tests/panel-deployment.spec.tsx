@@ -165,12 +165,19 @@ it('shows the GitCode account and its setup problem on the Deployment page', asy
     await settle()
   }
   server.form = fakeForm().form
-  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: { login: 'gc-agent', repository: 'infra-test/gctest1' } } }
+  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: { login: 'gc-agent', repository: 'infra-test/gctest1' }, github: { login: 'gh-agent' } } }
   await render()
   expect(text()).toContain('GitCode 账号')
   expect(text()).toContain('@gc-agent')
-  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: null },
+  expect(text()).toContain('GitHub 账号')
+  expect(text()).toContain('@gh-agent')
+  server.setup = { ...server.setup, accounts: null,
     gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }) }
   await render()
   expect(text()).toContain('智能体的 GitCode CLI 不可用')
+  // A failed optional GitHub account names its problem on its own row, never blocking the backbone.
+  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, github: null },
+    githubProblem: problemOf('githubCliFailed', { output: 'exit 1' }) }
+  await render()
+  expect(text()).toContain('可选的 GitHub CLI 不可用')
 })

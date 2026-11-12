@@ -1,13 +1,13 @@
 /** GitCode thread context: conversation pages and review-discussion reads for assessments. */
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Commands } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { commentTrigger } from '../src/sources/gitcode-trigger.ts'
-import { conversationPage, gitcodeThreadContext } from '../src/sources/gitcode-read.ts'
+import { conversationPage, gitcodeThreadContext, readGitcode } from '../src/sources/gitcode-read.ts'
 import { GitcodeConfigSchema } from '../src/sources/gitcode.ts'
 
 const config = GitcodeConfigSchema.parse({})
-const commands = new Commands(() => testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }),
+const commands = new Commands(() => testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } }),
   {}, new AbortController().signal)
 afterEach(() => vi.restoreAllMocks())
 /** Mocks the gc CLI by path; an unmapped path fails the test loudly. */
@@ -65,4 +65,19 @@ it('reads a conversation through the thread context by cursor page', async () =>
   const part = await gitcodeThreadContext.read(commands, trigger, 'thread', '1', config)
   expect(part.messages.map(message => message.id)).toEqual(['https://gitcode.com/infra-test/gctest1/issues/30', '1', '2'])
   expect(gitcodeThreadContext.messageId(trigger)).toBe('2')
+})
+
+describe('gitcode resources', () => {
+  const pullDetail = { id: 2, number: '11', title: 'Fix', state: 'open', body: '', user: { login: 'bob' }, html_url: 'x' }
+  it('reads issues, pulls and their comments and threads through readGitcode, and refuses reviews and checks', async () => {
+    route({ 'issues/30': issueDetail, 'issues/30/comments': [comment(2), comment(1)],
+      'pulls/11': pullDetail, 'pulls/11/comments': [comment(3), comment(2, { discussion_id: 'd1' }), comment(1, { discussion_id: 'd1' })] })
+    expect(await readGitcode(commands, 'gitcode/issues/30')).toMatchObject({ number: '30', title: 'Fix the leak', state: 'open',
+      id: 'https://gitcode.com/infra-test/gctest1/issues/30', text: 'Fix the leak\n\nDetails' })
+    expect(await readGitcode(commands, 'gitcode/pulls/11/comments/1')).toMatchObject({ messages: [expect.objectContaining({ id: '1' }), expect.objectContaining({ id: '2' }), expect.objectContaining({ id: '3' })] })
+    expect(await readGitcode(commands, 'gitcode/pulls/11/thread/2')).toMatchObject({ messages: [expect.objectContaining({ id: '1' }), expect.objectContaining({ id: '2' })] })
+    await expect(readGitcode(commands, 'gitcode/pulls/11/reviews')).rejects.toThrow('GitCode has no review list')
+    await expect(readGitcode(commands, 'gitcode/pulls/11/checks')).rejects.toThrow('CI')
+    await expect(readGitcode(commands, 'gitcode/unknown')).rejects.toThrow()
+  })
 })

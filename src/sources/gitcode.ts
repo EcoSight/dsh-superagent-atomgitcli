@@ -6,6 +6,7 @@ import { CliError, validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
 import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
+import { observePull, readPull, type Pull } from './gitcode-pull.ts'
 import { gitcodeLink, sendGitcode } from './gitcode-channel.ts'
 import { gitcodeThreadContext } from './gitcode-read.ts'
 import type { Thread, Trigger } from '../core/index.ts'
@@ -86,6 +87,22 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
         row('comments', { zh: '评论', en: 'Comments' }, config.observeComments)]
     },
   },
+  environment: {
+    variables: [
+      { key: 'DSH_SUPERAGENT_GITCODE_REPOSITORY', description: { zh: '这个来源监听的仓库，owner/name。智能体在这里开的 PR，分支最后一段是 DSH_SUPERAGENT_NAME 时（例如 agent/$DSH_SUPERAGENT_NAME）会关联到工单', en: 'The repository this Source watches, as owner/name. A PR the agent opens here from a branch whose last path segment is DSH_SUPERAGENT_NAME (for example agent/$DSH_SUPERAGENT_NAME) binds to the ticket' } },
+      { key: 'DSH_SUPERAGENT_GITCODE_ACCOUNT', description: { zh: '智能体的 GitCode 账号；gc 以它登录，除它以外的账号或凭据一律不用', en: 'The agent\'s GitCode account. gc is signed in to it; use gc for every GitCode operation, and never another account or credential' } },
+      { key: 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL', description: { zh: '智能体账号的提交邮箱。这里的 git 没有身份：按提示词写明的作者提交，没有写明时用智能体账号和这个邮箱', en: 'Commit email of the agent\'s account. git has no identity here: commit as the author these instructions name, or as the agent\'s account with this email when they name none' } },
+      { key: 'DSH_SUPERAGENT_GITCODE_NUMBER', description: { zh: '接下工单的 Issue 或 PR 编号；工单不是从 GitCode 来的时为空', en: 'Number of the Issue or PR that started the ticket; empty when the ticket did not start on GitCode' } },
+      { key: 'DSH_SUPERAGENT_GITCODE_PR_HEAD', description: { zh: '接下工单的 PR 的 head 引用 refs/merge-requests/<编号>/head；不是 PR 时为空', en: 'Head ref refs/merge-requests/<number>/head of the PR that started the ticket; empty when it was not a PR' } },
+    ],
+    values: ({ deployment, trigger }) => {
+      const mine = trigger?.threads[0]?.source === SOURCE
+      const number = mine ? Number(trigger.meta.number) || 0 : 0
+      return { DSH_SUPERAGENT_GITCODE_REPOSITORY: deployment.gitcode.repository, DSH_SUPERAGENT_GITCODE_ACCOUNT: deployment.gitcode.login,
+        DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL: deployment.gitcode.email, DSH_SUPERAGENT_GITCODE_NUMBER: number ? String(number) : '',
+        DSH_SUPERAGENT_GITCODE_PR_HEAD: number && trigger?.meta.kind === 'pull' ? `refs/merge-requests/${number}/head` : '' }
+    },
+  },
   facts: (deployment): Record<string, Localized | string> => deployment?.gitcode
     ? { cli: { zh: `当前账号 @${deployment.gitcode.login}`, en: `Current account @${deployment.gitcode.login}` } }
     : {},
@@ -103,8 +120,8 @@ export function pollFailure(failures: number, threshold: number, error: unknown)
   return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: String(error) }) : undefined
 }
 
-interface Round { started: string; signal?: AbortSignal; failures: string[]; tally: Tally }
-const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 } })
+interface Round { started: string; signal?: AbortSignal; failures: string[]; tally: Tally; pulls: Map<number, Promise<Pull>> }
+const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 }, pulls: new Map() })
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || ctx.config(SOURCE) === undefined
 
 /**
@@ -166,6 +183,16 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
 }
 
 /** Pages a list endpoint newest-first (descending order is verified) with a server-side `since` filter, stopping at a short page or an item predating the cursor. */
+/** Reads a pull request at most once per polling round, for lifecycle observation and thread metadata alike. */
+async function pull(ctx: SourceContext, round: Round, number: number): Promise<Pull> {
+  let read = round.pulls.get(number)
+  if (!read) {
+    read = readPull(ctx, number, round.signal)
+    round.pulls.set(number, read)
+  }
+  return read
+}
+
 async function fetchPages(ctx: SourceContext, round: Round, path: string, since: string): Promise<Record<string, unknown>[]> {
   const repository = ctx.deployment.gitcode!.repository
   const items: Record<string, unknown>[] = []
@@ -202,6 +229,9 @@ async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Pro
       nameThread(ctx, id, String(pull.number), pull.title)
     }
   }
+  // A pull thread's lifecycle is observed each round: merge or close ends the ticket, a reopened agent PR rebinds.
+  // The detail is read once per round, shared by every thread that names the same PR.
+  if (kind === 'pull') await pull(ctx, round, Number(number)).then(pr => observePull(ctx, pr))
   const checkpoint = KV.gitcode.cursor(id)
   const since = ctx.state.get(checkpoint) ?? thread.createdAt
   const agent = ctx.deployment.gitcode!.login

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Config, executable, machineOf, resolveDeployment, resolveFeishuBot, type Machine, type Probe } from '../src/deployment.ts'
+import { Config, executable, machineOf, resolveFeishuBot, resolveGitcodeDeployment, resolveGithubAccount, type Machine, type Probe } from '../src/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
 
 const exec = promisify(execFile)
@@ -13,6 +13,13 @@ let path: string
 const program = (file: string, body = ''): string => { writeFileSync(file, `#!/bin/sh\n${body}\n`); chmodSync(file, 0o755); return file }
 /** Fake gh CLI signed in as `login` with configurable push access to acme/widgets (including its former name acme/gadgets). */
 const gh = (file: string, login: string, push = true): string => program(file, `case "$*" in\n  "api user") echo '{"login":"${login}","id":7}' ;;\n  "api repos/acme/"*" --jq {name: .full_name, push: .permissions.push}") echo '{"name":"acme/widgets","push":${push}}' ;;\n  *) exit 1 ;;\nesac`)
+/** Fake gc CLI signed in as `login`, with `level` collaborator access (50 = Owner, 30 = Developer) to acme/widgets (including its former name acme/gadgets). */
+const gc = (file: string, login: string, level = 50, listed = true): string => program(file, `case "$*" in
+  "api user") echo '{"login":"${login}","email":"agent-bot@example.invalid"}' ;;
+  "api repos/acme/widgets"|"api repos/acme/gadgets") echo '{"full_name":"acme/widgets"}' ;;
+  "api repos/acme/widgets/collaborators"|"api repos/acme/gadgets/collaborators") echo '[{"login":"someone-else","access_level":50}${listed ? `,{"login":"${login}","access_level":${level}}` : ''}]' ;;
+  *) exit 1 ;;
+esac`)
 /** Fake lark-cli script body returning canned auth, strict-mode, and bot info responses. */
 const lark = (status: object, mode = 'bot', bot: object = { bot: { open_id: 'ou_bot', app_name: 'Widgets Bot' }, code: 0 }): string =>
   `case "$*" in\n  "auth status") echo '${JSON.stringify(status)}' ;;\n  "config strict-mode") echo 'strict-mode: ${mode} (source: profile)' ;;\n  "api GET /open-apis/bot/v3/info --as bot --format ndjson") echo '${JSON.stringify(bot)}' ;;\nesac`
@@ -27,6 +34,7 @@ beforeEach(async () => {
   mkdirSync(join(dir, 'bin')); mkdirSync(join(dir, 'state', 'worker-bin'), { recursive: true }); mkdirSync(join(dir, 'widgets', 'src'), { recursive: true })
   path = [join(dir, 'state-link', 'worker-bin'), `${join(dir, 'state', 'worker-bin')}/`, join(dir, 'bin'), '/usr/bin', '/bin'].join(':')
   gh(join(dir, 'bin', 'gh'), 'Agent-Bot')
+  gc(join(dir, 'bin', 'gc'), 'Agent-Bot')
   program(join(dir, 'bin', 'lark-cli'), lark({ appId: 'cli_bot', brand: 'lark', identities: { bot: { status: 'ready' } } }))
   // Stale worker shims with the same binary name must be skipped regardless of PATH normalization or symlinks.
   program(join(dir, 'state', 'worker-bin', 'gh'))
@@ -57,31 +65,51 @@ describe('configuration schema', () => {
 })
 
 describe('setup', () => {
-  it('reads the repository from the GitHub Source and the accounts from their CLIs, skipping the worker shims', async () => {
-    const deployment = await resolveDeployment(machine(), { repository: 'acme/widgets', cli: 'gh' }, probe, path)
-    expect(deployment).toMatchObject({ repository: 'acme/widgets', github: { cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' } })
-    expect(deployment.github).toEqual({ cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' })
+  it('reads the repository from the GitCode Source and the accounts from their CLIs, skipping the worker shims', async () => {
+    const deployment = await resolveGitcodeDeployment(machine(), { repository: 'acme/widgets', cli: 'gc' }, probe, path)
+    expect(deployment).toMatchObject({ repository: 'acme/widgets',
+      gitcode: { cli: join(dir, 'bin', 'gc'), login: 'Agent-Bot', repository: 'acme/widgets', email: 'agent-bot@example.invalid' } })
     expect(deployment).not.toHaveProperty('feishu')
-    // A renamed repository is still resolved by its old name; notifications carry GitHub's current full_name.
-    expect((await resolveDeployment(machine(), { repository: 'acme/gadgets', cli: 'gh' }, probe, path)).repository).toBe('acme/widgets')
+    expect(deployment).not.toHaveProperty('github')
+    // A renamed repository is still resolved by its old name; event payloads carry GitCode's current full_name.
+    expect((await resolveGitcodeDeployment(machine(), { repository: 'acme/gadgets', cli: 'gc' }, probe, path)).repository).toBe('acme/widgets')
   })
-  it('names what setup needs and where it is set', async () => {
-    const needs = (place: string, code: string, values: Record<string, unknown>, github: unknown) =>
-      expect(resolveDeployment(machine(), github, probe, path)).rejects.toEqual(setupError(place, code, values))
+  it('refuses to deploy without push access, and names what setup needs and where it is set', async () => {
+    const needs = (place: string, code: string, values: Record<string, unknown>, gitcode: unknown) =>
+      expect(resolveGitcodeDeployment(machine(), gitcode, probe, path)).rejects.toEqual(setupError(place, code, values))
     const repository = 'acme/widgets'
-    await needs('github', 'repositoryUnset', {}, { cli: 'gh' })
-    await needs('github', 'agentCliUnset', {}, { repository })
-    await needs('github', 'agentCliMissing', { output: `${join(dir, 'missing')} is not an executable file` }, { repository, cli: join(dir, 'missing') })
-    await needs('github', 'agentCliMissing', { output: 'bin/gh must be a command name or an absolute path' }, { repository, cli: 'bin/gh' })
-    await needs('github', 'agentCliSignedOut', {}, { repository, cli: program(join(dir, 'bin', 'gh-broken'), 'exit 1') })
-    await needs('github', 'repositoryReadOnly', { account: 'Agent-Bot', repository: 'acme/widgets' }, { repository, cli: gh(join(dir, 'bin', 'gh-reader'), 'Agent-Bot', false) })
-    // Signed in, but the account cannot read the repository, or the CLI names no account.
-    const unreadable = program(join(dir, 'bin', 'gh-outsider'),
-      `case "$*" in\n  "api user") echo '{"login":"Agent-Bot","id":7}' ;;\n  *) echo 'HTTP 404' >&2; exit 1 ;;\nesac`)
-    const output = expect.stringContaining('HTTP 404') as unknown
-    await needs('github', 'repositoryUnreadable', { account: 'Agent-Bot', repository: 'acme/widgets', output }, { repository, cli: unreadable })
-    await needs('github', 'agentCliNoAccount', {}, { repository, cli: program(join(dir, 'bin', 'gh-anonymous'), `echo '{}'`) })
+    await needs('gitcode', 'gitcodeRepositoryUnset', {}, { cli: 'gc' })
+    await needs('gitcode', 'gitcodeCliUnset', {}, { repository })
+    await needs('gitcode', 'gitcodeCliMissing', { output: `${join(dir, 'missing')} is not an executable file` }, { repository, cli: join(dir, 'missing') })
+    await needs('gitcode', 'gitcodeCliMissing', { output: 'bin/gc must be a command name or an absolute path' }, { repository, cli: 'bin/gc' })
+    await needs('gitcode', 'gitcodeCliFailed', {}, { repository, cli: program(join(dir, 'bin', 'gc-broken'), 'exit 1') })
+    await needs('gitcode', 'gitcodeNoAccount', {}, { repository, cli: program(join(dir, 'bin', 'gc-anonymous'), `echo '{}'`) })
+    // Signed in, but the account is missing from the collaborators list or below Developer (30): it cannot push.
+    await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-outsider'), 'Agent-Bot', 50, false) })
+    await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-reader'), 'Agent-Bot', 20) })
+    // Developer (30) is exactly the boundary: it pushes.
+    const developer = await resolveGitcodeDeployment(machine(), { repository, cli: gc(join(dir, 'bin', 'gc-developer'), 'Agent-Bot', 30) }, probe, path)
+    expect(developer.gitcode.login).toBe('Agent-Bot')
+    // The repository object is unreadable, or the CLI answers garbage.
+    const unreadable = program(join(dir, 'bin', 'gc-404'), `case "$*" in
+  "api user") echo '{"login":"Agent-Bot","email":"agent-bot@example.invalid"}' ;;
+  *) echo 'HTTP 404' >&2; exit 1 ;;
+esac`)
+    await needs('gitcode', 'gitcodeRepositoryUnreadable', { account: 'Agent-Bot', repository, output: expect.stringContaining('HTTP 404') }, { repository, cli: unreadable })
+    const garbage = program(join(dir, 'bin', 'gc-garbage'), `case "$*" in
+  "api user") echo '{"login":"Agent-Bot","email":"agent-bot@example.invalid"}' ;;
+  *) echo 'not json' ;;
+esac`)
+    await needs('gitcode', 'gitcodeRepositoryUnreported', { repository }, { repository, cli: garbage })
     expect(() => executable('nothing-here', join(dir, 'bin'))).toThrow('nothing-here is not an executable file on PATH')
+  })
+  it('resolves the optional GitHub account beside the backbone, or leaves it unset', async () => {
+    expect(await resolveGithubAccount(machine(), {}, probe, path)).toBeUndefined()
+    expect(await resolveGithubAccount(machine(), { cli: 'gh' }, probe, path)).toEqual({ cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' })
+    await expect(resolveGithubAccount(machine(), { cli: program(join(dir, 'bin', 'gh-broken'), 'exit 1') }, probe, path))
+      .rejects.toEqual(setupError('github', 'githubCliFailed', {}))
+    await expect(resolveGithubAccount(machine(), { cli: program(join(dir, 'bin', 'gh-anonymous'), `echo '{}'`) }, probe, path))
+      .rejects.toEqual(setupError('github', 'githubNoAccount', {}))
   })
   it('reads the Feishu bot from a bot-only lark-cli, or finds none when the Feishu Source names no CLI', async () => {
     expect(await resolveFeishuBot(machine(), {}, probe, path)).toBeUndefined()

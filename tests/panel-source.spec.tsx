@@ -96,18 +96,21 @@ it('renders each Source\'s settings from its kind\'s fields and saves one Source
 it('shows the account each CLI signs in as, and keeps a saved CLI on screen while dsh-superagent restarts', async () => {
   await mount()
   await click(tab(zh['tab.settings']))
-  const github = all('.dt-card')[1]!
-  expect(github.textContent).toContain('当前账号 @agent-bot')
-  const labels = () => [...github.querySelectorAll('label')].map(label => label.textContent)
-  expect(labels()).toEqual(['监听的仓库', '智能体的 GitHub CLI'])
+  const gitcode = all('.dt-card')[2]!
+  expect(gitcode.textContent).toContain('当前账号 @agent-bot')
+  const labels = () => [...gitcode.querySelectorAll('label')].map(label => label.textContent)
+  expect(labels()).toEqual(['监听的仓库', '智能体的 GitCode CLI'])
   expect(field<HTMLInputElement>('监听的仓库').value).toBe('acme/widgets')
   // A fact describes the saved value, so an edited CLI shows none until it is saved.
-  await type(field<HTMLInputElement>('智能体的 GitHub CLI'), 'gh-other')
-  expect(github.textContent).not.toContain('当前账号 @agent-bot')
+  await type(field<HTMLInputElement>('智能体的 GitCode CLI'), 'gc-other')
+  expect(gitcode.textContent).not.toContain('当前账号 @agent-bot')
   await click(zh.discard)
-  expect(github.textContent).toContain('当前账号 @agent-bot')
+  expect(gitcode.textContent).toContain('当前账号 @agent-bot')
+  // The save-and-restart flow stays on the GitHub card: a source whose account change restarts dsh-superagent.
+  const github = all('.dt-card')[1]!
+  const githubLabels = () => [...github.querySelectorAll('label')].map(label => label.textContent)
   await click([...github.querySelectorAll<HTMLElement>('[data-disclosure-row]')].find(row => row.textContent?.includes('高级'))!)
-  expect(labels()).toEqual(['监听的仓库', '智能体的 GitHub CLI', '轮询间隔 / 秒', '连续失败几次后报告异常'])
+  expect(githubLabels()).toEqual(['监听的仓库', '智能体的 GitHub CLI', '轮询间隔 / 秒', '连续失败几次后报告异常'])
   expect(all('.dt-card')[0]!.textContent).toContain('当前机器人 Widgets Bot')
   await type(field<HTMLInputElement>('智能体的 GitHub CLI'), '/opt/bin/gh-agent')
   expect(github.textContent).toContain('保存会重启 dsh-superagent：2 个进行中的派工会中断，并带恢复说明重新开始。')
@@ -286,7 +289,7 @@ it('reads the settings again as soon as dsh-superagent answers after a save rest
 })
 
 it('shows a failed GitCode account check as a problem of the GitCode Source only', async () => {
-  server.setup = { ...server.setup, gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }), accounts: { ...server.setup.accounts!, gitcode: null } }
+  server.setup = { ...server.setup, gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }), accounts: { ...server.setup.accounts!, gitcode: { login: 'agent-bot', repository: 'acme/widgets' }, github: null } }
   await mount()
   expect(text()).toContain('GitCode 账号检查未通过，GitCode 来源暂停')
   expect(text()).not.toContain('GitCode 来源异常')

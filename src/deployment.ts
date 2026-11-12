@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
 import { SetupError } from './setup.ts'
+import { sameName } from './infra/text.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const absolute = (description: string) => s.string().pattern(/^\//).description(`${description} Absolute path.`)
@@ -52,18 +53,23 @@ export const GitcodeAccountSchema = z.object({
   repository: z.string().trim().regex(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?$/, 'owner/name').default(''),
   cli: z.string().trim().default(''),
 })
-export interface GitcodeAccount { cli: string; login: string; repository: string }
+export interface GitcodeAccount { cli: string; login: string; repository: string; email: string }
 /** Source configuration keys that affect deployment setup and trigger a restart when changed. */
 export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = {
   github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape), gitcode: Object.keys(GitcodeAccountSchema.shape),
 }
 
 export interface Deployment extends Machine {
+  /** The repository the GitCode Source watches: the deployment's canonical GitCode full name. */
   repository: string
-  github: { cli: string; login: string; noreply: string }
+  /** The mandatory GitCode agent account the deployment runs as. */
+  gitcode: GitcodeAccount
+  /** The optional GitHub account, for the disabled GitHub watch's card; failures never block the backbone. */
+  github?: GithubAccount
   feishu?: FeishuBot
-  gitcode?: GitcodeAccount
 }
+/** The optional GitHub account: identity and the commit-email construction its kind's environment still names. */
+export interface GithubAccount { cli: string; login: string; noreply: string }
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
 /** Resolve a command name or absolute path to an executable file, ignoring the worker shim directory. */
@@ -85,33 +91,25 @@ export function workerProbe(subprocess: SubprocessRuntime, stateDir: string, cwd
 }
 
 const GithubUser = z.object({ login: z.string().regex(/^[A-Za-z0-9-]+$/), id: z.number().int().positive() })
-const RepositoryAccess = z.object({ name: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/), push: z.boolean().nullable() })
 function parsed<T>(schema: z.ZodType<T>, text: string): T | undefined {
   let value: unknown
   try { value = JSON.parse(text) } catch { return undefined /* Non-JSON output; the caller surfaces the setup failure. */ }
   const result = schema.safeParse(value)
   return result.success ? result.data : undefined
 }
-/** Verify the agent's GitHub CLI identity and push access to the configured repository. */
-export async function resolveDeployment(machine: Machine, github: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<Deployment> {
-  const { stateDir } = machine
+/**
+ * Verify the optional GitHub account CLI. Unset means the GitHub Source is off or unconfigured, which is not an error;
+ * a configured CLI that fails throws a setup error placed on the GitHub Source and never blocks the GitCode backbone.
+ */
+export async function resolveGithubAccount(machine: Machine, github: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<GithubAccount | undefined> {
   const accounts = GithubAccountsSchema.parse(github ?? {})
-  const remote = accounts.repository
-  if (!remote) throw new SetupError('repositoryUnset')
-  if (!accounts.cli) throw new SetupError('agentCliUnset')
+  if (!accounts.cli) return undefined
   let cli: string
-  try { cli = executable(accounts.cli, path, workerBin(stateDir)) } catch (error) { throw new SetupError('agentCliMissing', { output: reason(error) }) }
-  const text = await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('agentCliSignedOut', { output: reason(error) }) })
+  try { cli = executable(accounts.cli, path, workerBin(machine.stateDir)) } catch (error) { throw new SetupError('githubCliFailed', { output: reason(error) }) }
+  const text = await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('githubCliFailed', { output: reason(error) }) })
   const agent = parsed(GithubUser, text)
-  if (!agent) throw new SetupError('agentCliNoAccount')
-  // Use the canonical repository name returned by GitHub so renamed repositories match incoming notifications.
-  const access = parsed(RepositoryAccess, await probe([cli, 'api', `repos/${remote}`, '--jq', '{name: .full_name, push: .permissions.push}']).catch((error: unknown) => {
-    throw new SetupError('repositoryUnreadable', { account: agent.login, repository: remote, output: reason(error) })
-  }))
-  if (!access) throw new SetupError('repositoryUnreported', { repository: remote })
-  const repository = access.name
-  if (access.push !== true) throw new SetupError('repositoryReadOnly', { account: agent.login, repository })
-  return { ...machine, repository, github: { cli, login: agent.login, noreply: `${agent.id}+${agent.login}@users.noreply.github.com` } }
+  if (!agent) throw new SetupError('githubNoAccount')
+  return { cli, login: agent.login, noreply: `${agent.id}+${agent.login}@users.noreply.github.com` }
 }
 
 const AuthStatus = z.object({ appId: z.string().regex(/^cli_[A-Za-z0-9]+$/), brand: z.enum(['feishu', 'lark']).default('feishu'), identities: z.object({ bot: z.object({ status: z.string() }) }) })
@@ -139,28 +137,35 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   return { cli, appId: status.appId, brand: status.brand, botId: info.bot.open_id, name: info.bot.app_name }
 }
 
-const GitcodeLogin = z.object({ login: z.string().min(1) })
+const GitcodeLogin = z.object({ login: z.string().min(1), email: z.string().min(3) })
+const Collaborators = z.array(z.looseObject({ login: z.string(), access_level: z.number() }))
 const GitcodeRepoName = z.object({ full_name: z.string().min(1) })
 /**
- * Verify the agent's optional GitCode CLI identity and resolve the canonical repository name (logins and repository
- * paths resolve case-insensitively, so the canonical form from the API matches later events). Unset means the Source is
- * off or unconfigured, which is not an error; a configured CLI that fails throws a setup error placed on the Source.
+ * Verify the agent's GitCode CLI identity, resolve the canonical repository name (logins and repository paths resolve
+ * case-insensitively, so the canonical form from the API matches later events), and check the account's collaborator
+ * `access_level` grants push (Developer is 30, Owner is 50; the platform exposes no `permissions` on the repository
+ * object). Both fields are mandatory: an unset repository or CLI is a setup problem, not a skipped Source. The email is
+ * the account's own, read once for commit identity and never printed anywhere else.
  */
-export async function resolveGitcodeAccount(machine: Machine, config: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<GitcodeAccount | undefined> {
+export async function resolveGitcodeDeployment(machine: Machine, config: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<Deployment> {
+  const { stateDir } = machine
   const accounts = GitcodeAccountSchema.parse(config ?? {})
-  if (!accounts.repository || !accounts.cli) return undefined
+  const remote = accounts.repository
+  if (!remote) throw new SetupError('gitcodeRepositoryUnset')
+  if (!accounts.cli) throw new SetupError('gitcodeCliUnset')
   let cli: string
-  try { cli = executable(accounts.cli, path, workerBin(machine.stateDir)) } catch (error) { throw new SetupError('gitcodeCliFailed', { output: reason(error) }) }
-  try {
-    const user = parsed(GitcodeLogin, await probe([cli, 'api', 'user']))
-    if (!user) throw new SetupError('gitcodeNoAccount')
-    const remote = parsed(GitcodeRepoName, await probe([cli, 'api', `repos/${accounts.repository}`]).catch((error: unknown) => {
-      throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository: accounts.repository, output: reason(error) })
-    }))
-    if (!remote) throw new SetupError('gitcodeRepositoryUnreported', { repository: accounts.repository })
-    return { cli, login: user.login, repository: remote.full_name }
-  } catch (error) {
-    if (error instanceof SetupError) throw error
-    throw new SetupError('gitcodeCliFailed', { output: reason(error) })
-  }
+  try { cli = executable(accounts.cli, path, workerBin(stateDir)) } catch (error) { throw new SetupError('gitcodeCliMissing', { output: reason(error) }) }
+  const user = parsed(GitcodeLogin, await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('gitcodeCliFailed', { output: reason(error) }) }))
+  if (!user) throw new SetupError('gitcodeNoAccount')
+  const canonical = parsed(GitcodeRepoName, await probe([cli, 'api', `repos/${remote}`]).catch((error: unknown) => {
+    throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository: remote, output: reason(error) })
+  }))
+  if (!canonical) throw new SetupError('gitcodeRepositoryUnreported', { repository: remote })
+  const repository = canonical.full_name
+  const collaborators = parsed(Collaborators, await probe([cli, 'api', `repos/${repository}/collaborators`]).catch((error: unknown) => {
+    throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository, output: reason(error) })
+  }))
+  const access = collaborators?.find(member => sameName(member.login, user.login))
+  if (!access || access.access_level < 30) throw new SetupError('gitcodeRepositoryReadOnly', { account: user.login, repository })
+  return { ...machine, repository, gitcode: { cli, login: user.login, repository, email: user.email } }
 }

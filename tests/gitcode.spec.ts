@@ -1,8 +1,9 @@
 /** GitCode Source: Trigger translation, polling, channel, and kind. */
 import { describe, expect, it, vi } from 'vitest'
-import { Engine, key, type Assessor, type Executor, type OutboundMessage, type Trigger } from '../src/core/index.ts'
+import { Engine, key, type Assessor, type Executor, type Follow, type OutboundMessage, type Ticket, type Trigger } from '../src/core/index.ts'
 import { gitcodeLink, sendGitcode } from '../src/sources/gitcode-channel.ts'
-import { SETUP_FIELDS, resolveGitcodeAccount } from '../src/deployment.ts'
+import { claimPull, observePull, pullOf, pullEndNotices, type Pull } from '../src/sources/gitcode-pull.ts'
+import { SETUP_FIELDS } from '../src/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
@@ -91,29 +92,12 @@ describe('gitcode trigger translation', () => {
   })
 })
 
-describe('gitcode account resolution', () => {
-  const machine = testMachine()
-  const probeOf = (login: string, fullName: string) => async (argv: string[]) =>
-    argv[2] === 'user' ? JSON.stringify({ login }) : JSON.stringify({ full_name: fullName })
-  it('stays undefined while the source is unconfigured', async () => {
-    expect(await resolveGitcodeAccount(machine, {}, probeOf('x', 'y'))).toBeUndefined()
-    expect(await resolveGitcodeAccount(machine, { repository: 'a/b' }, probeOf('x', 'y'))).toBeUndefined()
-    expect(await resolveGitcodeAccount(machine, { cli: '/bin/sh' }, probeOf('x', 'y'))).toBeUndefined()
-  })
-  it('resolves the login and the canonical repository name', async () => {
-    expect(await resolveGitcodeAccount(machine, { repository: 'Infra-Test/gctest1', cli: '/bin/sh' }, probeOf('agent-bot', 'infra-test/gctest1')))
-      .toEqual({ cli: '/bin/sh', login: 'agent-bot', repository: 'infra-test/gctest1' })
-  })
-  it('throws a setup error placed on the gitcode source when its CLI or account fails', async () => {
-    const failing = async (): Promise<string> => { throw new Error('nope') }
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, failing)).rejects.toMatchObject({ place: 'gitcode' })
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('', 'a/b'))).rejects.toMatchObject({ place: 'gitcode' })
-    await expect(resolveGitcodeAccount(machine, { repository: 'a/b', cli: '/bin/sh' }, probeOf('agent-bot', ''))).rejects.toMatchObject({ place: 'gitcode' })
-  })
-  it('registers its setup fields and the optional deployment account', () => {
+describe('gitcode deployment fields', () => {
+  it('registers its setup fields and the mandatory deployment account', () => {
     expect(SETUP_FIELDS.gitcode).toEqual(['repository', 'cli'])
-    expect(testDeployment({ gitcode: { cli: '/bin/sh', login: 'agent-bot', repository: 'a/b' } }).gitcode?.login).toBe('agent-bot')
-    expect(testDeployment().gitcode).toBeUndefined()
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b', email: 'agent-bot@example.invalid' } })
+    expect(deployment.gitcode.login).toBe('agent-bot')
+    expect(deployment.repository).toBe('acme/widgets')
   })
 })
 function host(config: Record<string, unknown> = { observeIssues: true, observePulls: true }) {
@@ -127,12 +111,12 @@ function host(config: Record<string, unknown> = { observeIssues: true, observePu
   const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
   const outbox = { send: (): void => {}, status: () => undefined, withdraw: (): void => {} }
   const engine = new Engine({ repo: store, scope: sources, policy: () => settingsPolicy(store.settings(), sources), assessor, executor, outbox })
-  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
   const commands = new Commands(() => deployment, {}, new AbortController().signal)
   const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
   const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
     deployment, ready: Promise.resolve(), configured: () => true, receive }
-  return { store, engine, commands, receive, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
+  return { store, engine, commands, receive, executor, health: board.all, deployment, ctx: sourceContextOf(parts, gitcodeKind) }
 }
 /** Mocks the gc CLI: routes map a path (without the repos/<owner>/<repo>/ prefix and query) to its JSON answer or a throwing function. */
 function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
@@ -167,6 +151,7 @@ const thread = (h: ReturnType<typeof host>, id: string, meta: Record<string, unk
   h.store.threads.save({ key: `gitcode:${id}`, ref: { source: SOURCE, id }, createdAt: new Date(Date.now() - 3600_000).toISOString(),
     subscriptions: ['ticket'], correlated: [], pending: [], meta })
 }
+
 describe('gitcode repository streams', () => {
   it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
     const h = host()
@@ -280,7 +265,7 @@ describe('gitcode subscribed threads', () => {
 describe('gitcode channel', () => {
   /** A Commands instance bound to a GitCode account, recording every argv it runs. */
   function channelHost(answer: () => string) {
-    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } })
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
     const commands = new Commands(() => deployment, {}, new AbortController().signal)
     const calls: string[][] = []
     vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
@@ -328,7 +313,7 @@ describe('gitcode channel', () => {
     await expect(sendGitcode(broken, message('issue', '31'))).rejects.toThrow('500')
   })
   it('links threads through the GitCode repository, and names review discussions', () => {
-    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1' } }
+    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } }
     expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
     expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
     expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
@@ -357,9 +342,9 @@ describe('gitcode kind assembly', () => {
     expect(gitcodeKind.find!('unrelated')).toEqual({ threads: [], terms: [] })
   })
   it('names the resolved account as the cli fact', () => {
-    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b' } })).cli)
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'a/b', email: 'agent-bot@example.invalid' } })).cli)
       .toMatchObject({ zh: expect.stringContaining('agent-bot') })
-    expect(gitcodeKind.facts!(testDeployment())).toEqual({})
+    expect(gitcodeKind.facts!(testDeployment({ gitcode: undefined }))).toEqual({})
   })
   it('reports setupPending and reads nothing while setup has not resolved', async () => {
     const store = new Store(join(mkdtempSync(join(tmpdir(), 'gitcode-')), 'db.sqlite'))
@@ -414,7 +399,7 @@ describe('gitcode account problem visibility', () => {
     const sources = new SourceRegistry(() => store.settings(), board)
     sources.register(gitcodeKind)
     const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
-      commands: new Commands(() => testDeployment(), {}, new AbortController().signal), sources, deployment: testDeployment(),
+      commands: new Commands(() => testDeployment({ gitcode: undefined }), {}, new AbortController().signal), sources, deployment: testDeployment({ gitcode: undefined }),
       ready: Promise.resolve(), configured: () => true, receive: (): 'stored' => 'stored',
       gitcodeProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
     await pollRound(sourceContextOf(parts, gitcodeKind))
@@ -438,6 +423,162 @@ describe('gitcode minor fixes', () => {
     gc(h, { 'issues/41/comments': () => { throw new CliError('HTTP 500: boom', 500) } })
     await expect(pollRound(h.ctx)).rejects.toThrow('GitCode reads failed')
     expect(h.store.threads.get('gitcode:issue:41')?.meta.pollError).toContain('500')
+    h.store.close()
+  })
+})
+
+const lifecyclePull = (number: number): Record<string, unknown> => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
+  html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
+  head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+const baseTicketOf = (id: string, name: string, follows: Follow[] = []): Ticket =>
+  ({ id, title: id, decisionId: `d-${id}`, mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' },
+    actor: { source: SOURCE, id: 'alice' }, scope: '' },
+    channels: [{ source: 'feishu', thread: 'feishu:oc_1', address: { chatId: 'oc_1', messageId: 'om_1' } }],
+    assignments: [{ id: 'a', state: 'running', createdAt: '' }], inputs: [], undelivered: [], follows,
+    createdAt: '', updatedAt: '', execution: { name, directory: `/w/${name}`, assignment: '' }, origin: { triggerId: `source-${id}`, triggerIds: [] } })
+
+describe('gitcode pull binding', () => {
+  const execution = (name: string) => ({ name, directory: `/w/${name}`, assignment: '' })
+  const openPull = (number: number): Pull => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
+    html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
+    head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+  const agentsPull = (number: number, ref: string): Pull =>
+    ({ ...openPull(number), user: { login: 'agent-bot' }, head: { sha: 'abc', ref, repo: { full_name: 'infra-test/gctest1' } } })
+  const endedPull = (number: number, at: string, merged = true): Pull =>
+    ({ ...openPull(number), state: merged ? 'merged' : 'closed', ...merged ? { merged_at: at } : { closed_at: at } })
+  const baseTicket = (id: string, name: string, follows: Follow[] = []): Ticket =>
+    ({ id, title: id, decisionId: `d-${id}`, mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' },
+      actor: { source: SOURCE, id: 'alice' }, scope: '' },
+      channels: [{ source: 'feishu', thread: 'feishu:oc_1', address: { chatId: 'oc_1', messageId: 'om_1' } }],
+      assignments: [{ id: 'a', state: 'running', createdAt: '' }], inputs: [], undelivered: [], follows,
+      createdAt: '', updatedAt: '', execution: execution(name), origin: { triggerId: `source-${id}`, triggerIds: [] } })
+
+  it('claims an agent PR from the ticket branch, and refuses foreign PRs and other owners', () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t1', 'fix-1'))
+    expect(claimPull(h.ctx, 't1', agentsPull(21, 'agent/fix-1'))).toBeUndefined()
+    expect(h.store.threads.get('gitcode:pull:21')?.subscriptions).toEqual(['t1'])
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(21)
+    // Another author, or a head from another repository, is not this ticket's PR.
+    expect(claimPull(h.ctx, 't1', openPull(22))).toMatch(/PR does not belong to this ticket/)
+    expect(claimPull(h.ctx, 't1', { ...agentsPull(23, 'agent/fix-1'), head: { sha: 'abc', ref: 'agent/fix-1', repo: { full_name: 'elsewhere/repo' } } }))
+      .toMatch(/PR does not belong to this ticket/)
+    // A branch PR binds at most one open ticket.
+    h.store.tickets.save(baseTicket('t2', 'fix-1'))
+    expect(claimPull(h.ctx, 't2', agentsPull(24, 'agent/fix-1'))).toBeUndefined()
+    h.store.tickets.save(baseTicket('t3', 'fix-1'))
+    expect(claimPull(h.ctx, 't3', agentsPull(24, 'agent/fix-1'))).toMatch(/already belongs to another active ticket/)
+    h.store.close()
+  })
+  it('claims the origin pull request of a ticket that started on a pull request', () => {
+    const h = host(quiet)
+    const origin = pullTrigger({ id: 2, number: '15', title: 'Fix', state: 'open', body: '', user: { login: 'carol' },
+      html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' }, 'agent-bot')
+    h.store.triggers.save(origin)
+    h.store.tickets.save({ ...baseTicket('t4', 'other'), origin: { triggerId: origin.id, triggerIds: [origin.id] } })
+    expect(claimPull(h.ctx, 't4', openPull(15))).toBeUndefined()
+    expect(pullOf(h.store.tickets.get('t4')!)).toBe(15)
+    h.store.close()
+  })
+  it('binds an observed agent PR to the unique live ticket on its branch, and ends tickets on merge', async () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t1', 'one'))
+    await observePull(h.ctx, agentsPull(9, 'agent/one'))
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(9)
+    expect(h.store.threads.get('gitcode:pull:9')?.subscriptions).toEqual(['t1'])
+    // A ticket that follows a PR moves to another only by its Executor's report.
+    await observePull(h.ctx, agentsPull(10, 'agent/one'))
+    expect(pullOf(h.store.tickets.get('t1')!)).toBe(9)
+    expect(await observePull(h.ctx, endedPull(9, '2026-09-02T00:00:00Z'))).toBe(true)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { by: 'executor', outcome: 'merged', at: '2026-09-02T00:00:00.000Z' } })
+    expect(h.executor.stop).toHaveBeenCalledOnce()
+    expect(await observePull(h.ctx, endedPull(9, '2026-09-02T00:00:00Z', false))).toBe(true)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { outcome: 'merged' } })
+    h.store.close()
+  })
+  it('keeps a ticket working on its other open PR when one of its PRs merges', async () => {
+    const h = host(quiet)
+    h.store.tickets.save(baseTicket('t3', 'fix-3'))
+    expect(claimPull(h.ctx, 't3', agentsPull(21, 'agent/fix-3'))).toBeUndefined()
+    expect(claimPull(h.ctx, 't3', agentsPull(22, 'agent/fix-3'))).toBeUndefined()
+    expect(await observePull(h.ctx, endedPull(22, '2026-09-02T00:00:00Z'))).toBe(true)
+    expect(h.store.tickets.get('t3')).toMatchObject({ follows: [{ thread: 'gitcode:pull:21', own: true },
+      { thread: 'gitcode:pull:22', own: true, closed: { at: '2026-09-02T00:00:00.000Z', outcome: 'merged' } }] })
+    expect(h.store.tickets.get('t3')).not.toHaveProperty('ended')
+    expect(pullOf(h.store.tickets.get('t3')!)).toBe(21)
+    expect(h.executor.stop).not.toHaveBeenCalled()
+    h.store.close()
+  })
+  it('notifies a merged ticket once, outside the GitCode channel, with the pull request page', () => {
+    const h = host(quiet)
+    const ticket: Ticket = { ...baseTicket('t1', 'one'), ended: { by: 'executor', outcome: 'merged', at: '2026-09-02T00:00:00Z' },
+      follows: [{ thread: 'gitcode:pull:9', own: true, closed: { at: '2026-09-02T00:00:00Z', outcome: 'merged' } }] }
+    const notices = pullEndNotices(ticket, '修一下标题', 'infra-test/gctest1')
+    expect(notices.map(notice => notice.id)).toEqual([key('pr-terminal', '9', 'feishu', JSON.stringify({ chatId: 'oc_1', messageId: 'om_1' }), 'merged')])
+    expect(notices[0]).toMatchObject({ kind: 'notice', text: expect.stringContaining('https://gitcode.com/infra-test/gctest1/merge_requests/9') })
+    expect(notices[0]!.text).toContain('已合并')
+    h.store.close()
+  })
+})
+
+describe('gitcode execution environment', () => {
+  const deployment = testDeployment()
+  const pull = pullTrigger({ id: 2, number: '15', title: 'Fix', state: 'open', body: '', user: { login: 'carol' },
+    html_url: 'https://gitcode.com/acme/widgets/merge_requests/15' }, 'agent-bot')
+  const issueTriggerValue = issueTrigger({ id: 1, number: '15', title: 'Fix the leak', state: 'open', body: 'x', user: { login: 'alice' },
+    created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z', html_url: 'https://gitcode.com/acme/widgets/issues/15' }, 'agent-bot')
+  const feishuTrigger = { threads: [{ source: 'feishu', id: 'oc_1:om_1' }], meta: {} } as unknown as Trigger
+  it('names the pull of a pull trigger through the merge-requests head ref', () => {
+    const values = gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: pull })
+    expect(values).toMatchObject({ DSH_SUPERAGENT_GITCODE_REPOSITORY: 'acme/widgets', DSH_SUPERAGENT_GITCODE_ACCOUNT: 'agent-bot',
+      DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL: 'agent-bot@example.invalid', DSH_SUPERAGENT_GITCODE_NUMBER: '15',
+      DSH_SUPERAGENT_GITCODE_PR_HEAD: 'refs/merge-requests/15/head' })
+  })
+  it('names an issue trigger without a pull head, and empties the ticket fields off-Source', () => {
+    expect(gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: issueTriggerValue }))
+      .toMatchObject({ DSH_SUPERAGENT_GITCODE_NUMBER: '15', DSH_SUPERAGENT_GITCODE_PR_HEAD: '' })
+    expect(gitcodeKind.environment!.values({ deployment, config: GitcodeConfigSchema.parse({}), trigger: feishuTrigger }))
+      .toMatchObject({ DSH_SUPERAGENT_GITCODE_NUMBER: '', DSH_SUPERAGENT_GITCODE_PR_HEAD: '',
+        DSH_SUPERAGENT_GITCODE_REPOSITORY: 'acme/widgets' })
+  })
+  it('declares the five variables with their descriptions', () => {
+    expect(gitcodeKind.environment!.variables.map(variable => variable.key)).toEqual(['DSH_SUPERAGENT_GITCODE_REPOSITORY',
+      'DSH_SUPERAGENT_GITCODE_ACCOUNT', 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL', 'DSH_SUPERAGENT_GITCODE_NUMBER', 'DSH_SUPERAGENT_GITCODE_PR_HEAD'])
+  })
+})
+
+describe('gitcode pull lifecycle polling', () => {
+  it('observes a bound pull request\'s state each round, ending its ticket on merge', async () => {
+    const h = host(quiet)
+    h.store.threads.save({ key: 'gitcode:pull:9', ref: { source: SOURCE, id: 'pull:9' }, createdAt: new Date().toISOString(),
+      subscriptions: ['t1'], correlated: [], pending: [], meta: { isPr: true, title: 'Fix', number: '9', url: 'u' } })
+    h.store.tickets.save({ ...baseTicketOf('t1', 'one'), follows: [{ thread: 'gitcode:pull:9', own: true }] })
+    gc(h, { 'pulls/9': { ...lifecyclePull(9), state: 'merged', merged_at: '2026-09-02T00:00:00Z', user: { login: 'agent-bot' },
+      head: { sha: 'abc', ref: 'agent/one', repo: { full_name: 'infra-test/gctest1' } } },
+      'pulls/9/comments': [] })
+    await pollRound(h.ctx)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { outcome: 'merged', at: '2026-09-02T00:00:00.000Z' } })
+    h.store.close()
+  })
+  it('reads each pull at most once per round', async () => {
+    const h = host(quiet)
+    h.store.threads.save({ key: 'gitcode:pull:9', ref: { source: SOURCE, id: 'pull:9' }, createdAt: new Date().toISOString(),
+      subscriptions: ['ticket'], correlated: [], pending: [], meta: { isPr: true, title: 'T', number: '9', url: 'u' } })
+    h.store.threads.save({ key: 'gitcode:pull:10', ref: { source: SOURCE, id: 'pull:10' }, createdAt: new Date().toISOString(),
+      subscriptions: ['ticket'], correlated: [], pending: [], meta: { isPr: true, title: 'T', number: '10', url: 'u' } })
+    const reads: string[] = []
+    vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_p: string, args: string[]) => {
+      reads.push(String(args[1]))
+      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+      if (path === 'pulls/9') return JSON.stringify(lifecyclePull(9))
+      if (path === 'pulls/10') return JSON.stringify(lifecyclePull(10))
+      if (path === 'pulls/9/comments' || path === 'pulls/10/comments') return '[]'
+      throw new Error(`unmocked path: ${path}`)
+    })
+    await pollRound(h.ctx)
+    expect(reads.filter(read => read.includes('pulls/9?') === false && /pulls\/9$/.test(read.split('?')[0]!))).toHaveLength(1)
+    expect(reads.filter(read => /pulls\/10$/.test(read.split('?')[0]!))).toHaveLength(1)
     h.store.close()
   })
 })
