@@ -169,7 +169,7 @@ it('shows the GitCode account and its setup problem on the Deployment page', asy
   await render()
   expect(text()).toContain('GitCode 账号')
   expect(text()).toContain('@gc-agent')
-  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: null },
+  server.setup = { ...server.setup, accounts: null,
     gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }) }
   await render()
   expect(text()).toContain('智能体的 GitCode CLI 不可用')
