@@ -18,14 +18,14 @@ The setup follows [docs/000-philosophy.md](docs/000-philosophy.md): it takes as 
 Run from this checkout, once, and keep the result to yourself:
 
 ```sh
-node -v; pnpm -v; git --version; tmux -V; python3 --version; gh --version | head -1; dsh --version
-gh api user --jq .login
+node -v; pnpm -v; git --version; tmux -V; python3 --version; gc --version | head -1; dsh --version
+gc api user
 command -v lark-cli
 grep -l -E 'id: dsh-superagent\b' "${DSH_HOME:-$HOME/.dsh}"/profiles/*/cordis.patch.yml 2>/dev/null
 ```
 
-- **Prerequisites:** Node.js 22.19+ or 24+, pnpm, git 2.32+, tmux, Python 3.8+, GitHub CLI 2.48+, and DSH within the `engines.dsh` range of `package.json`. A missing one becomes an item of the plan, not a question. DSH also needs a model provider; if the operator has never run DSH with a model, configuring one is an operator step.
-- **Operator login:** the `gh api user` result is the operator's own GitHub login, used as the recommendation in question 5.
+- **Prerequisites:** Node.js 22.19+ or 24+, pnpm, git 2.32+, tmux, Python 3.8+, GitCode CLI (`gc`) 0.16.0+, and DSH within the `engines.dsh` range of `package.json`. A missing one becomes an item of the plan, not a question. DSH also needs a model provider; if the operator has never run DSH with a model, configuring one is an operator step.
+- **Operator login:** the `gc api user` result is the operator's own GitCode login, used as the recommendation in question 5.
 - **Existing profile:** a profile with a `dsh-superagent` entry is an earlier setup: ask whether to continue it, keep its configuration, and read Upgrade in `docs/006-deployment.md`.
 
 ## 2. Questions
@@ -34,21 +34,20 @@ Ask in this order, one per message, following the flow of work in [docs/001-doma
 
 **Sources: where requests come from.**
 
-1. **Sources.** Should the agent take requests from GitHub only, or also from Feishu chats? [GitHub only, unless the team works in Feishu.]
-2. **Repository.** Which github.com repository should the agent work on, as `owner/name`?
-3. **Agent account.** Which GitHub user account will the agent act as? [A dedicated account, never the operator's own: everything the agent writes appears under this name.] It may not exist yet; creating it is an operator step.
+1. **Sources.** Should the agent take requests from GitCode only, or also from Feishu chats? [GitCode only, unless the team works in Feishu.]
+2. **Repository.** Which gitcode.com repository should the agent work on, as `owner/name`?
+3. **Agent account.** Which GitCode user account will the agent act as? [A dedicated account, never the operator's own: everything the agent writes appears under this name.] It may not exist yet; creating it is an operator step. The account needs Developer access (collaborators `access_level` 30 or above) to push.
 4. With Feishu: **which chats,** by name? The agent looks up their ids after the bot is configured.
 
 **Policy: who may ask for work.**
 
-5. **On GitHub.** Which GitHub logins may ask the agent for work? [Only `<operator login>`: the agent acts only for people on this list, and a short list keeps the team's noise low while the operator learns how the agent behaves.]
+5. **On GitCode.** Which GitCode logins may ask the agent for work? [Only `<operator login>`: the agent acts only for people on this list, and a short list keeps the team's noise low while the operator learns how the agent behaves.]
 6. With Feishu: **who may ask in Feishu?** [Everyone in the first chat, kept in sync with its members.]
 
 **Execution: what the agent does with a Ticket.**
 
 7. **Checkout.** Which local clone of the repository should each Ticket check out from? [A new clone under `~/src/<name>`.]
 8. **Commit identity.** Who should the agent's commits name as author? [The agent account, so its work is visibly its own.] Another identity, such as the operator's, goes into the Delivery requirements prompt section.
-9. **Auto-merge.** Should the agent enable auto-merge on its own pull requests once they are ready and approved? [No: people merge until the agent's pull requests have been right for a while.] The agent never enables it as the agent account, so with yes it needs the GitHub CLI of another account that may merge: ask the operator to sign one in among the operator steps, and name it in Delivery requirements. With no, remove the auto-merge paragraph from Delivery requirements.
 
 Do not ask about values with a good default; list them in the plan instead:
 
