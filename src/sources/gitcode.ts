@@ -6,6 +6,7 @@ import { CliError, validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
 import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
+import { observePull, readPull, type Pull } from './gitcode-pull.ts'
 import { gitcodeLink, sendGitcode } from './gitcode-channel.ts'
 import { gitcodeThreadContext } from './gitcode-read.ts'
 import type { Thread, Trigger } from '../core/index.ts'
@@ -119,8 +120,8 @@ export function pollFailure(failures: number, threshold: number, error: unknown)
   return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: String(error) }) : undefined
 }
 
-interface Round { started: string; signal?: AbortSignal; failures: string[]; tally: Tally }
-const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 } })
+interface Round { started: string; signal?: AbortSignal; failures: string[]; tally: Tally; pulls: Map<number, Promise<Pull>> }
+const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 }, pulls: new Map() })
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || ctx.config(SOURCE) === undefined
 
 /**
@@ -182,6 +183,16 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
 }
 
 /** Pages a list endpoint newest-first (descending order is verified) with a server-side `since` filter, stopping at a short page or an item predating the cursor. */
+/** Reads a pull request at most once per polling round, for lifecycle observation and thread metadata alike. */
+async function pull(ctx: SourceContext, round: Round, number: number): Promise<Pull> {
+  let read = round.pulls.get(number)
+  if (!read) {
+    read = readPull(ctx, number, round.signal)
+    round.pulls.set(number, read)
+  }
+  return read
+}
+
 async function fetchPages(ctx: SourceContext, round: Round, path: string, since: string): Promise<Record<string, unknown>[]> {
   const repository = ctx.deployment.gitcode!.repository
   const items: Record<string, unknown>[] = []
@@ -218,6 +229,9 @@ async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Pro
       nameThread(ctx, id, String(pull.number), pull.title)
     }
   }
+  // A pull thread's lifecycle is observed each round: merge or close ends the ticket, a reopened agent PR rebinds.
+  // The detail is read once per round, shared by every thread that names the same PR.
+  if (kind === 'pull') await pull(ctx, round, Number(number)).then(pr => observePull(ctx, pr))
   const checkpoint = KV.gitcode.cursor(id)
   const since = ctx.state.get(checkpoint) ?? thread.createdAt
   const agent = ctx.deployment.gitcode!.login

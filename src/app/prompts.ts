@@ -195,7 +195,10 @@ export class Prompts {
   }
   preview(value: unknown) {
     const config = this.validate(value)
-    const environment = environmentSection(config, this.environment()), policy = policySection(this.store.settings(), config)
+    // The preview reaches the panel, so the GitCode account's commit email is masked there (the plan's global constraint).
+    const masked = (this.environment() ?? []).map(variable =>
+      variable.key === 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL' ? { ...variable, value: '<hidden>' } : variable)
+    const environment = environmentSection(config, masked), policy = policySection(this.store.settings(), config)
     return { orchestrator: composePrompt(config, 'orchestrator', environment, policy), worker: composePrompt(config, 'worker', environment),
       parts: { orchestrator: promptParts(config, 'orchestrator', environment, policy), worker: promptParts(config, 'worker', environment) },
       skills: Object.fromEntries(this.skills(config)), scope: 'Team sections, skills, and overrides of built-in parts, which follow their built-in text until overridden. Workers additionally inherit the host prompt and repository AGENTS.md. Prompt text changes what the agents are told, not what dsh-superagent allows: tool permissions, the gate and account wrappers stay.' }

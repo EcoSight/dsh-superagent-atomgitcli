@@ -427,6 +427,16 @@ describe('gitcode minor fixes', () => {
   })
 })
 
+const lifecyclePull = (number: number): Record<string, unknown> => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
+  html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
+  head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+const baseTicketOf = (id: string, name: string, follows: Follow[] = []): Ticket =>
+  ({ id, title: id, decisionId: `d-${id}`, mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' },
+    actor: { source: SOURCE, id: 'alice' }, scope: '' },
+    channels: [{ source: 'feishu', thread: 'feishu:oc_1', address: { chatId: 'oc_1', messageId: 'om_1' } }],
+    assignments: [{ id: 'a', state: 'running', createdAt: '' }], inputs: [], undelivered: [], follows,
+    createdAt: '', updatedAt: '', execution: { name, directory: `/w/${name}`, assignment: '' }, origin: { triggerId: `source-${id}`, triggerIds: [] } })
+
 describe('gitcode pull binding', () => {
   const execution = (name: string) => ({ name, directory: `/w/${name}`, assignment: '' })
   const openPull = (number: number): Pull => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
@@ -534,5 +544,41 @@ describe('gitcode execution environment', () => {
   it('declares the five variables with their descriptions', () => {
     expect(gitcodeKind.environment!.variables.map(variable => variable.key)).toEqual(['DSH_SUPERAGENT_GITCODE_REPOSITORY',
       'DSH_SUPERAGENT_GITCODE_ACCOUNT', 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL', 'DSH_SUPERAGENT_GITCODE_NUMBER', 'DSH_SUPERAGENT_GITCODE_PR_HEAD'])
+  })
+})
+
+describe('gitcode pull lifecycle polling', () => {
+  it('observes a bound pull request\'s state each round, ending its ticket on merge', async () => {
+    const h = host(quiet)
+    h.store.threads.save({ key: 'gitcode:pull:9', ref: { source: SOURCE, id: 'pull:9' }, createdAt: new Date().toISOString(),
+      subscriptions: ['t1'], correlated: [], pending: [], meta: { isPr: true, title: 'Fix', number: '9', url: 'u' } })
+    h.store.tickets.save({ ...baseTicketOf('t1', 'one'), follows: [{ thread: 'gitcode:pull:9', own: true }] })
+    gc(h, { 'pulls/9': { ...lifecyclePull(9), state: 'merged', merged_at: '2026-09-02T00:00:00Z', user: { login: 'agent-bot' },
+      head: { sha: 'abc', ref: 'agent/one', repo: { full_name: 'infra-test/gctest1' } } },
+      'pulls/9/comments': [] })
+    await pollRound(h.ctx)
+    expect(h.store.tickets.get('t1')).toMatchObject({ ended: { outcome: 'merged', at: '2026-09-02T00:00:00.000Z' } })
+    h.store.close()
+  })
+  it('reads each pull at most once per round', async () => {
+    const h = host(quiet)
+    h.store.threads.save({ key: 'gitcode:pull:9', ref: { source: SOURCE, id: 'pull:9' }, createdAt: new Date().toISOString(),
+      subscriptions: ['ticket'], correlated: [], pending: [], meta: { isPr: true, title: 'T', number: '9', url: 'u' } })
+    h.store.threads.save({ key: 'gitcode:pull:10', ref: { source: SOURCE, id: 'pull:10' }, createdAt: new Date().toISOString(),
+      subscriptions: ['ticket'], correlated: [], pending: [], meta: { isPr: true, title: 'T', number: '10', url: 'u' } })
+    const reads: string[] = []
+    vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_p: string, args: string[]) => {
+      reads.push(String(args[1]))
+      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+      if (path === 'pulls/9') return JSON.stringify(lifecyclePull(9))
+      if (path === 'pulls/10') return JSON.stringify(lifecyclePull(10))
+      if (path === 'pulls/9/comments' || path === 'pulls/10/comments') return '[]'
+      throw new Error(`unmocked path: ${path}`)
+    })
+    await pollRound(h.ctx)
+    expect(reads.filter(read => read.includes('pulls/9?') === false && /pulls\/9$/.test(read.split('?')[0]!))).toHaveLength(1)
+    expect(reads.filter(read => /pulls\/10$/.test(read.split('?')[0]!))).toHaveLength(1)
+    h.store.close()
   })
 })

@@ -23,6 +23,7 @@ import { feishuKind } from '../src/sources/feishu.ts'
 import { githubKind, pollRound } from '../src/sources/github.ts'
 import { gitcodeKind } from '../src/sources/gitcode.ts'
 import { CliError, Commands } from '../src/infra/commands.ts'
+import type { Variable } from '../src/app/execution-environment.ts'
 import { UserError, key, runningAssignment, said, threadKey, waitsForPerson, type Trigger } from '../src/core/index.ts'
 import { feishuTrigger } from '../src/sources/feishu.ts'
 import { feishuChannel } from '../src/sources/feishu-trigger.ts'
@@ -878,6 +879,19 @@ it('reports each setup problem where the operator fixes it, and checks the agent
   expect(next.configured()).toBe(true)
   expect(next.deployment.feishu).toBeUndefined()
   expect(next.feishuProblem).toMatchObject({ place: 'feishu', code: 'feishuUserIdentity', values: { mode: 'off' } })
+})
+
+it('keeps the GitCode backbone running when the optional GitHub account CLI fails', async () => {
+  const { ticket, sessionId } = await acceptedTicket()
+  await runTool(sessionId, 'orchestrator_report', { state: 'failed', summary: 'crashed' })
+  answers = { ...answers, [`${AGENT()} api user`]: '' }
+  const next = await restart()
+  await next.ready
+  expect(next.configured()).toBe(true)
+  expect(next.deployment.gitcode.login).toBe('agent-bot')
+  expect(next.githubProblem).toMatchObject({ place: 'github', code: 'githubNoAccount' })
+  expect(next.health.runtime).toMatchObject({ state: 'ready' })
+  next.stop()
 })
 
 it('reports a failure to write the agent environment as environmentFailed and leaves this process\'s environment as it was', async () => {
@@ -1813,4 +1827,12 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   await runtime.settings.save('policy', { ...saved.policy, rules: rules.map(rule => ({ ...rule, enabled: false })) }, runtime.store.blockRevision('policy'), 'panel')
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
+})
+
+it('masks the GitCode commit email in panel-facing output, keeping it only in worker environments', async () => {
+  const { ticket } = await acceptedTicket()
+  // The ticket page masks it; the worker environment (ticketEnvironment) keeps the real value.
+  const page = (await api('GET', `tickets/${ticket.id}`)).body as unknown as { environment: Variable[] }
+  expect(page.environment.find(variable => variable.key === 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL')?.value).toBe('<hidden>')
+  expect(runtime.ticketEnvironment(ticket).find(variable => variable.key === 'DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL')?.value).toBe('agent-bot@example.invalid')
 })
