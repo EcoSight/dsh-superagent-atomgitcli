@@ -377,8 +377,8 @@ describe('gitcode kind assembly', () => {
   })
   it('scopes a branch-CI event to the ci row, following the observeCi switch', () => {
     const scope = gitcodeKind.scope!
-    expect(scope({ meta: { ci: true } }, GitcodeConfigSchema.parse({}))).toEqual({ listened: true, observed: true, row: 'ci' })
-    expect(scope({ meta: { ci: true } }, GitcodeConfigSchema.parse({ observeCi: false }))).toEqual({ listened: true, observed: false, row: 'ci' })
+    expect(scope({ meta: { ci: true, branch: 'main' } }, GitcodeConfigSchema.parse({}))).toEqual({ listened: true, observed: true, row: 'ci' })
+    expect(scope({ meta: { ci: true, branch: 'main' } }, GitcodeConfigSchema.parse({ observeCi: false }))).toEqual({ listened: true, observed: false, row: 'ci' })
   })
   it('offers the admission rows with cells following the observe switches, CI last', () => {
     const rows = gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({}))
