@@ -240,13 +240,14 @@ const opened = (records: Record<string, unknown>) => {
   return new Store(path)
 }
 
-it('writes a prompt version saved before the team sections in them, keeping its skills and auto-merge threshold, and marks it', () => {
+it('writes a prompt version saved before the team sections in them, keeping its skills and dropping the auto-merge threshold, and marks it', () => {
   const store = opened({ ...legacyPrompts(3, { notes: 'Call orchestrator_create_task with event_id, read event/<id>, follow guide/work and guide/release, load dsh-tag-github, cd "$DSH_TAG_DIR".' }) })
   const prompts = new Prompts(store, () => 100000, () => undefined, () => true)
   const { config } = prompts.version(3)
   expect(config.communication).toBe(defaultPrompts().communication)
-  expect(config.delivery).toContain('it changes fewer than 350 lines (additions plus deletions);')
-  expect(config.delivery).not.toContain('fewer than 200 lines')
+  // D6: auto-merge is gone from the delivery requirements; a legacy threshold is dropped, not carried.
+  expect(config.delivery).toBe(defaultPrompts().delivery)
+  expect(config.delivery).not.toMatch(/fewer than \d+ lines/)
   // Guides that are now fixed or built-in are gone; the team's own skills stay, in current names.
   expect(Object.keys(config.skills)).toEqual(['identities', 'notes'])
   expect(config.skills.notes).toBe('Call orchestrator_route (kind accept) with trigger_id, read trigger/<id>, follow the work section and skill dsh-superagent-release, load dsh-superagent-github, cd "$DSH_SUPERAGENT_DIR".')
@@ -272,25 +273,24 @@ it('writes saved team sections and skills under current names: earlier project n
   store.close()
 })
 
-it('writes the removed auto-merge threshold and member identities into the prompts as one new version, unless an earlier version did', () => {
+it('writes the removed member identities into the prompts as one new version and drops the auto-merge threshold, unless an earlier version did', () => {
   const before = { policy: { autoMergeLineLimit: 350, members: [{ name: 'Alice', feishuId: 'ou_alice', github: 'alice' }, { name: 'Bob', feishuId: 'ou_bob', github: '' }] } }
   const store = opened({ 'settings-before-9': before })
   const prompts = new Prompts(store, () => 100000, () => undefined, () => true)
   const migrated = prompts.current()
   expect(migrated).toMatchObject({ revision: 1, previousRevision: 0, source: 'settings-migration' })
-  expect(migrated.config.delivery).toContain('it changes fewer than 350 lines (additions plus deletions);')
+  expect(migrated.config.delivery).not.toContain('350')
   expect(migrated.config.skills.identities).toContain('- Alice (Feishu ou_alice) is @alice on GitHub')
   expect(migrated.config.skills.identities).not.toContain('Bob')
   expect(store.get('settings-before-9')).toBeUndefined()
   store.close()
-  // The default threshold and nobody with two identities change nothing; other delivery text gains the threshold as its own sentence.
+  // The default threshold and nobody with two identities change nothing; other delivery text gains no threshold either (D6).
   const unchanged = opened({ 'settings-before-9': { policy: { members: [{ name: 'Bob', feishuId: 'ou_bob', github: '' }] } } })
   expect(new Prompts(unchanged, () => 100000, () => undefined, () => true).current().revision).toBe(0)
   unchanged.close()
   const own = opened({ 'settings-before-9': { policy: { autoMergeLineLimit: 80 } }, 'prompt-revision': 1,
     'prompt-version:1': { revision: 1, previousRevision: 0, savedAt: '', source: 'panel', config: { ...defaultPrompts(), delivery: 'Deliver PRs.' } } })
-  expect(new Prompts(own, () => 100000, () => undefined, () => true).current().config.delivery)
-    .toBe('Deliver PRs.\nEnable auto-merge only on a PR that changes fewer than 80 lines (additions plus deletions).')
+  expect(new Prompts(own, () => 100000, () => undefined, () => true).current().config.delivery).toBe('Deliver PRs.')
   own.close()
   const done = opened({ 'settings-before-9': before, 'prompt-settings-text': 1 })
   expect(new Prompts(done, () => 100000, () => undefined, () => true).current().revision).toBe(0)
