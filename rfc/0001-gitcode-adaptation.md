@@ -279,6 +279,15 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 全链路实测通过（`infra-test/gctest1`，issue #93 → PR #38）：@ecosight 评论 → explicit 工单 → worker clone/commit/push（**gc-agent 凭据协议，cli#641 已交付 0.17.0**）→ PR #38 → pr_number 绑定 → 追加请求（订阅扇出 resume）→ 人合并（D6）→ 轮询发现 merged → 工单 ended/merged → 回评通知（幂等 marker 实证）。Task 11 四步全部执行完毕。
 
 遗留备忘：`observeIssues` 默认关（D3），新 Issue 正文的 @ 不触发工单——需评论或在设置里打开接收新 Issue。
+
+### 测试仓切换（2026-11-12，D12 修订——P4 前置就绪）
+
+新测试仓 **`atomgit-cli/dsh-superagent-test`**（私有，AtomGit-CLI 组织）替代 `infra-test/gctest1` 成为部署仓——gctest1 无流水线，P4 需要可观测 CI。当次切换实测记录：
+
+- **仓库与权限**：`gc repo create` 建私仓；ecosight 以**直接协作者**加入（`access_level 30`，恰为探针阈值边界；它不是该组织成员，与 gctest1 的组织继承路径不同）。邀请需网页接受（v5 似无邀请列出/接受端点，探针 404）。
+- **CI 夹具**：`.gitcode/workflows/ci.yml`——Check 任务，push/MR(main) 触发；`.ci/signal` 为 `ok`（或缺失）通过、`fail` 失败且错误信息自解释，即 P4 的「受控失败」杠杆。**新仓 Actions 默认关闭**且开启仅接受 web 会话 JWT（PAT 不可，操作者在网页开启）；开启后 run #1 实测触发并 COMPLETED。
+- **服务切换**：source:gitcode repository 切至新仓（保存即重启，部署探针重过）；executor prepare 参数化为 `git clone https://gitcode.com/$DSH_SUPERAGENT_GITCODE_REPOSITORY.git "$DSH_SUPERAGENT_DIR"`（去掉 gctest1 硬编码，后续换仓不再改执行器）。
+- **冒烟**：新仓 issue #1 非 @ 正文未触发（D3 一致）；非请求评论 received 5→6、judged 3→4、未派工；gitcode 源持续 ready，gctest1 遗留订阅线程无 404 噪音。
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
@@ -308,4 +317,4 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 | D9 | T1/T2 在 atomgit-cli/cli 仓实现并独立交付，作为 P2 的外部前置跟踪；本 RFC 只定义其验收契约 | 两个代码库各自演进；P2 排期以交付为准（评审新增） |
 | D10 | reviewer 署名段砍除（OQ3 交互确认） | GitCode 无 noreply 邮箱；伪适地址有碰撞风险；PR 描述口头致谢保留社交价值，平台支持后可逆恢复 |
 | D11 | P4 紧接 P2（OQ8 交互确认） | `gc actions run list` 已验证可用，CI 触发不依赖 CLI 交付 |
-| D12 | P2 部署仓沿用 infra-test/gctest1（交互确认） | 现成测试数据；接受与 CLI 回归测试共用一仓的事件混杂 |
+| D12 | P2 部署仓沿用 infra-test/gctest1（交互确认）；**2026-11-12 修订：切至 `atomgit-cli/dsh-superagent-test` 私有仓** | 原仓无流水线，P4 需要可观测 CI；新仓带受控失败夹具与 ecosight 直接协作授权（见「测试仓切换」小节） |
