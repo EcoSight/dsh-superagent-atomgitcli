@@ -55,8 +55,9 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
   health: [SOURCE],
   // A comment joins the comments row; an issue or pull joins its own; everything is listened to.
   scope: ({ meta }, config) => {
-    // Only the default branch's CI carries a branch; a PR's own CI stays out of scope (P4 ruling: main only).
-    if (meta.ci === true && typeof meta.branch === 'string') return { listened: true, observed: config.observeCi, row: 'ci' }
+    // CI is scoped only as the default branch's; a PR's own CI (no branch) stays unscoped whatever kind it carries (P4 ruling: main only).
+    if (meta.ci === true) return typeof meta.branch === 'string'
+      ? { listened: true, observed: config.observeCi, row: 'ci' } : { listened: true, observed: false }
     if (meta.commentId != null) return { listened: true, observed: config.observeComments, row: 'comments' }
     if (meta.kind === 'issue') return { listened: true, observed: config.observeIssues, row: 'issues' }
     if (meta.kind === 'pull') return { listened: true, observed: config.observePulls, row: 'pulls' }

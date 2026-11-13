@@ -120,6 +120,14 @@ describe('gitcode branch CI translation', () => {
     expect(text).toContain(`gitcode/runs/${run.id}`)
     expect(text).toContain(`gc actions job log ${run.id} 2f7f94a302c149e2964385b506f89aa3 -R ${REPO}`)
   })
+  it('gives each failing workflow its own log pointer, not only the first', () => {
+    const lint: CiFailure = { workflow: 'Lint', runNumber: 4, runId: '9d1e2f3', jobs: [{ name: 'Lint', id: 'j9' }] }
+    const text = ciSummary(REPO, 'main', sha, [failure, lint], [])
+    expect(text).toContain(`gitcode/runs/${run.id}`)
+    expect(text).toContain(`gc actions job log ${run.id} 2f7f94a302c149e2964385b506f89aa3 -R ${REPO}`)
+    expect(text).toContain('gitcode/runs/9d1e2f3')
+    expect(text).toContain('gc actions job log 9d1e2f3 j9 -R infra-test/gctest1')
+  })
   it('summarizes a recovery by naming the previously failing jobs, without a log pointer', () => {
     const text = ciSummary(REPO, 'main', sha, [], ['Check'])
     expect(text).toContain(sha.slice(0, 7))
@@ -379,6 +387,11 @@ describe('gitcode kind assembly', () => {
     const scope = gitcodeKind.scope!
     expect(scope({ meta: { ci: true, branch: 'main' } }, GitcodeConfigSchema.parse({}))).toEqual({ listened: true, observed: true, row: 'ci' })
     expect(scope({ meta: { ci: true, branch: 'main' } }, GitcodeConfigSchema.parse({ observeCi: false }))).toEqual({ listened: true, observed: false, row: 'ci' })
+  })
+  it('leaves a PR\'s own CI unscoped even when it carries the pull kind', () => {
+    const scope = gitcodeKind.scope!
+    expect(scope({ meta: { ci: true, kind: 'pull', number: 9 } }, GitcodeConfigSchema.parse({ observePulls: true })))
+      .toEqual({ listened: true, observed: false })
   })
   it('offers the admission rows with cells following the observe switches, CI last', () => {
     const rows = gitcodeKind.policy!.rows!(GitcodeConfigSchema.parse({}))

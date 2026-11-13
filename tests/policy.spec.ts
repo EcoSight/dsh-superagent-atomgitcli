@@ -504,6 +504,11 @@ describe('gitcode CI admission', () => {
     expect(local(observing({ observeCi: false }, admission)).gate(ci, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
     const pull = { ...ci, meta: { number: 9, isPr: true, ci: true } }
     expect(policy.gate(pull, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
+    // A PR's own CI carrying the pull kind (the shape a gitcode PR-CI trigger would naturally build) stays unscoped
+    // even with observePulls on and the pulls row admitting: the kind must not route CI into the pulls row.
+    const pullsAdmitting = observing({ observePulls: true }, { ...admission, pulls: { unlistedUnaddressed: 'inferred' } })
+    const kinded = { ...ci, meta: { ci: true, kind: 'pull', number: 9, isPr: true } }
+    expect(local(pullsAdmitting).gate(kinded, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
   })
   it('includes the CI-recovery rule in the default rules for new deployments', () => {
     const rules = SettingsSchema.parse({}).policy.rules

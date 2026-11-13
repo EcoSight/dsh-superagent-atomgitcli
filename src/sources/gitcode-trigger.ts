@@ -144,7 +144,9 @@ export function ciSummary(repository: string, branch: string, sha: string, faili
     ? [`Default-branch CI on ${branch} failed at ${at} (${failing.flatMap(item => item.jobs.map(job => job.name)).length} failing jobs).`,
       ...failing.map(item => `- ${item.workflow} run #${item.runNumber}: ${item.jobs.map(job => job.name).join(', ')} failed`)]
     : [`Default-branch CI on ${branch} recovered at ${at}${previous.length ? ` (previously failing: ${previous.join(', ')})` : ''}.`]
-  const job = failing[0]?.jobs[0]
-  if (job) lines.push(`Jobs: gitcode/runs/${failing[0]!.runId}; full logs: gc actions job log ${failing[0]!.runId} ${job.id} -R ${repository}`)
+  for (const item of failing) {
+    const job = item.jobs[0]
+    if (job) lines.push(`${item.workflow} logs: gitcode/runs/${item.runId}; full log: gc actions job log ${item.runId} ${job.id} -R ${repository}`)
+  }
   return lines.join('\n')
 }
