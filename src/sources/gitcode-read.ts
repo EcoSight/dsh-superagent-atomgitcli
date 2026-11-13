@@ -102,7 +102,7 @@ export async function readGitcode(commands: Commands, resource: string): Promise
       steps: (job.steps ?? []).map(step => ({ name: step.name ?? '', status: step.status ?? '' })) })) }
   }
   const match = /^gitcode\/(issues|pulls)\/([1-9]\d*)\/(comments|thread)(?:\/([1-9]\d*))?$/.exec(resource)
-  if (!match) throw new Error(`Unknown GitCode resource: ${resource}; use gitcode/issues/<n>, gitcode/pulls/<n>, or append /comments/<page> or /thread/<comment-id>`)
+  if (!match) throw new Error(`Unknown GitCode resource: ${resource}; use gitcode/issues/<n>, gitcode/pulls/<n>, gitcode/runs/<run-id>, or append /comments/<page> or /thread/<comment-id>`)
   const [, kind, number, section, argument] = match
   if (kind === 'issues' && (section === 'thread' || argument && section === 'comments')) {
     // Issues have no review threads; their comments are the conversation pages readGitcode already serves.

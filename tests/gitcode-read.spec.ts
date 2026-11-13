@@ -78,7 +78,7 @@ describe('gitcode resources', () => {
     expect(await readGitcode(commands, 'gitcode/pulls/11/thread/2')).toMatchObject({ messages: [expect.objectContaining({ id: '1' }), expect.objectContaining({ id: '2' })] })
     await expect(readGitcode(commands, 'gitcode/pulls/11/reviews')).rejects.toThrow('GitCode has no review list')
     await expect(readGitcode(commands, 'gitcode/pulls/11/checks')).rejects.toThrow('CI')
-    await expect(readGitcode(commands, 'gitcode/unknown')).rejects.toThrow()
+    await expect(readGitcode(commands, 'gitcode/unknown')).rejects.toThrow('use gitcode/issues/<n>, gitcode/pulls/<n>, gitcode/runs/<run-id>')
   })
   it('reads a pipeline run\'s jobs and steps as the CI resource, and points checks at runs', async () => {
     const run = vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
