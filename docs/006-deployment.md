@@ -21,6 +21,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 ## Prerequisites
 
 - Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
+- gitleaks (a current v8) on PATH — dsh-superagent scans every worker push with it; a missing or too-old binary is a setup problem
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
 - A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
@@ -222,7 +223,7 @@ Setup verifies the GitHub repository and the agent's push access, writes the wor
 The process environment that setup writes:
 
 - **Command shims** in `<stateDir>/worker-bin`, first on `PATH`: `gh` runs the agent's CLI; `lark-cli` runs the bot's CLI; blocked commands fail. A shim removes its own directory from `PATH` before it runs its target.
-- **git configuration** in `<stateDir>/worker-gitconfig`: replaces the operator's global and system git configuration. It selects the agent CLI as the github.com credential helper, rewrites GitHub SSH addresses to HTTPS and defines Git LFS filters. Personal git settings such as an HTTP proxy do not apply. No commit identity is set here, git never prompts for credentials, and `GH_TOKEN` and `GITHUB_TOKEN` are removed.
+- **git configuration** in `<stateDir>/worker-gitconfig`: replaces the operator's global and system git configuration. It selects the agent CLI as the github.com credential helper, rewrites GitHub SSH addresses to HTTPS and defines Git LFS filters. Personal git settings such as an HTTP proxy do not apply. No commit identity is set here, git never prompts for credentials, and `GH_TOKEN` and `GITHUB_TOKEN` are removed. Every worker push runs a local secret scan (gitleaks) before it leaves the worker: the repository's own `.gitleaks.toml` governs findings, and a rejected push names the secret to remove.
 
 A file in `worker-bin` or `worker-gitconfig` that dsh-superagent did not write stops setup. A Ticket directory inside a git repository whose own configuration adds credentials fails the Ticket.
 
@@ -252,6 +253,7 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | Symptom | Cause and fix |
 | --- | --- |
 | `The agent GitCode CLI is not set.` | Set the agent's CLI on the GitCode card |
+| A worker's push is rejected by the secret scan | Remove the secret the scan names; a false positive belongs in the repository's `.gitleaks.toml` |
 | A pipeline failure is received but never becomes a Ticket | Set the Policy's `ci` admission cell to inferred and enable the `ci` rule; the eval mode must be `auto` for inferred candidates |
 | CI is green again but the Ticket stays open | The Ticket ends with its pull request's merge (a person merges); the recovery only reports on the Ticket's Thread |
 | `The agent GitHub CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
