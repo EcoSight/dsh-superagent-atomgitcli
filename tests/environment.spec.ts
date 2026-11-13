@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SENSITIVE_ENV_PATTERN, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDirectory, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
+import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDirectory, verifyEnvironment, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
   from '../src/infra/environment.ts'
 import { CliError } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
@@ -194,6 +194,28 @@ const subprocess = (config: string): SubprocessRuntime => ({
     return { done, collected: { stdout: reader('stdout'), stderr: reader('stderr') } }
   },
 }) as unknown as SubprocessRuntime
+describe('the gitleaks setup probe', () => {
+  const probe = (gitleaksOnPath: boolean) => {
+    const deployment = testDeployment({ stateDir: dir })
+    const answer = (stdout: string) => ({ done: Promise.resolve({ exitCode: 0 }),
+      collected: { stdout: { readFrom: () => ({ text: stdout }) }, stderr: { readFrom: () => ({ text: '' }) } } })
+    const helpers = (cli: string): string => [`file:${workerGitConfig(dir)}`, credentialHelper(cli), ''].join('\0')
+    return { spawn: vi.fn((args: { argv: string[] }) => {
+      if (args.argv[0] === 'gitleaks') {
+        if (!gitleaksOnPath) throw new Error('spawn gitleaks ENOENT')
+        return answer('')
+      }
+      const cli = args.argv.includes('credential.https://github.com.helper') ? deployment.github!.cli : deployment.gitcode.cli
+      return answer(helpers(cli))
+    }) } as unknown as SubprocessRuntime
+  }
+  it('fails setup with gitleaksMissing when the scan invocation cannot run, and passes when it can', async () => {
+    const deployment = testDeployment({ stateDir: dir })
+    await expect(verifyEnvironment(deployment, probe(false), new AbortController().signal)).rejects.toMatchObject({ place: 'deployment', code: 'gitleaksMissing' })
+    await expect(verifyEnvironment(deployment, probe(true), new AbortController().signal)).resolves.toBeUndefined()
+  })
+})
+
 describe('ticket directory check', () => {
   const signal = new AbortController().signal
   const env = () => gitEnv({ GIT_CONFIG_GLOBAL: join(dir, 'global'), GIT_CONFIG_NOSYSTEM: '1' })
