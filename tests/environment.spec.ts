@@ -138,6 +138,52 @@ describe('worker shims', () => {
     expect(outside).toMatchObject({ code: 1 })
     expect(outside.stderr).toContain('no repository resolves for this push; refusing to push unscanned')
   })
+  it('names the missing-gitleaks remedy when the binary drifted away after setup, not the secrets message', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    rmSync(join(dir, 'scan-argv'), { force: true })
+    // Post-setup drift: a PATH with git but no gitleaks anywhere.
+    const drift = { ...env, PATH: [bin, '/usr/bin', '/bin'].join(':') }
+    const missing = await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env: drift }).catch(error => error as { code?: number; stderr?: string })
+    expect(missing).toMatchObject({ code: 1 })
+    expect(missing.stderr).toContain('gitleaks is missing or too old on PATH')
+    expect(missing.stderr).toContain('install a current v8')
+    expect(missing.stderr).not.toContain('remove the secret(s) it names')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout.trim()).toBe('')
+  })
+  it('resolves the scan root through every -C in order, matching git\'s own stacking', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    rmSync(join(dir, 'scan-argv'), { force: true })
+    // git -C <repo> -C . pushes the repository at <repo>: the second -C is relative to the first, and
+    // resolving only the last -C from the caller's directory would find no repository (a false refusal).
+    const stacked = await exec(join(bin, 'git'), ['-C', repo, '-C', '.', 'push', remote, 'HEAD:refs/heads/main'], { cwd: dir, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(stacked).toMatchObject({ code: 1 })
+    expect(stacked.stderr).toContain('gitleaks stopped this push')
+    expect(readFileSync(join(dir, 'scan-argv'), 'utf8')).toContain('--log-opts=HEAD --branches --not --remotes')
+    // A -C chain that leads nowhere fails closed, as git itself fails on a bad -C.
+    const nowhere = await exec(join(bin, 'git'), ['-C', repo, '-C', 'missing-directory', 'push', remote, 'HEAD:refs/heads/main'], { cwd: dir, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(nowhere).toMatchObject({ code: 1 })
+    expect(nowhere.stderr).toContain('no repository resolves for this push; refusing to push unscanned')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout.trim()).toBe('')
+  })
+  it('passes the repository\'s .gitleaks.toml as a separate --config word, and only when the file exists', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    rmSync(join(dir, 'scan-argv'), { force: true })
+    writeFileSync(join(repo, 'note.txt'), 'clean\n')
+    await exec('git', ['-C', repo, 'add', '.'], { env: gitEnv() })
+    await exec('git', ['-C', repo, 'commit', '-q', '--amend', '-m', 'clean note'], { env: gitEnv() })
+    await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env })
+    expect(readFileSync(join(dir, 'scan-argv'), 'utf8')).not.toContain('--config')
+    // The repository's own configuration joins the scan as two words, and the push still passes.
+    writeFileSync(join(repo, '.gitleaks.toml'), '[rules]\n')
+    await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env })
+    const argv = readFileSync(join(dir, 'scan-argv'), 'utf8')
+    expect(argv).toContain('--config .gitleaks.toml')
+    expect(argv).toContain('--redact')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout).toContain('refs/heads/main')
+  })
   it('refuses gc repo sync, which would deliver content without a scanned push', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
     await expect(exec(join(workerBin(dir), 'gc'), ['repo', 'sync', '--target-repo', 'x/y'])).rejects.toMatchObject({ code: 1,

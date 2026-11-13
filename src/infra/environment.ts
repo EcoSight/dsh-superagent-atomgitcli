@@ -118,17 +118,18 @@ fi
   // Every worker push is scanned for secrets before it leaves the worker: gitleaks over the commits no remote has
   // (the union of HEAD and the local branches, so detached-HEAD work is covered too), with the repository's own
   // .gitleaks.toml as the only tuning surface. Not a git hook — a wrapper on PATH, so `--no-verify` does not bypass
-  // it. A repository the shim cannot resolve — a missing gitleaks, an unresolvable root, or a relocated repository
-  // (GIT_DIR, --git-dir, --work-tree: the scan would see a different repository than the push) — refuses (fail closed).
+  // it. A repository the shim cannot resolve — a missing gitleaks (refused with the install remedy, not the
+  // secrets message), an unresolvable root, or a relocated repository (GIT_DIR, --git-dir, --work-tree: the scan
+  // would see a different repository than the push) — refuses (fail closed). Root resolution walks every `-C` in
+  // order, because git stacks them: a later `-C` can be relative to an earlier one.
   await shim('git', `${withoutShims}
-subcommand= skip= capture= cvalue= relocate=
+subcommand= skip= relocate=
 for argument in "$@"; do
-  if [ "$skip" = 1 ]; then [ "$capture" = 1 ] && { cvalue=$argument; capture=; }; skip=; continue; fi
+  if [ "$skip" = 1 ]; then skip=; continue; fi
   case "$argument" in
-    -C) skip=1; capture=1 ;;
+    -C|-c|--config-env|--namespace) skip=1 ;;
     --git-dir|--work-tree) skip=1; relocate=1 ;;
     --git-dir=*|--work-tree=*) relocate=1 ;;
-    -c|--config-env|--namespace) skip=1 ;;
     -*) ;;
     *) subcommand=$argument; break ;;
   esac
@@ -138,8 +139,26 @@ if [ "$subcommand" = push ]; then
     echo 'dsh-superagent: this push relocates its repository (GIT_DIR, --git-dir or --work-tree); dsh-superagent cannot scan it — run the push from inside the repository instead.' >&2
     exit 1
   fi
-  if [ "$cvalue" ]; then root=$(git -C "$cvalue" rev-parse --show-toplevel 2>/dev/null) || root=
-  else root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; fi
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo 'dsh-superagent: gitleaks is missing or too old on PATH; install a current v8 (go install github.com/zricethezav/gitleaks/v8@latest, or a package manager) and push again — dsh-superagent scans every worker push with it.' >&2
+    exit 1
+  fi
+  root=$( (
+    skip= whose=
+    for argument in "$@"; do
+      if [ "$skip" = 1 ]; then
+        if [ "$whose" = C ]; then cd "$argument" || exit 1; fi
+        skip=; whose=; continue
+      fi
+      case "$argument" in
+        -C) skip=1; whose=C ;;
+        -c|--config-env|--namespace|--git-dir|--work-tree) skip=1; whose=other ;;
+        -*) whose= ;;
+        *) break ;;
+      esac
+    done
+    git rev-parse --show-toplevel
+  ) 2>/dev/null) || root=
   if [ -z "$root" ]; then
     echo 'dsh-superagent: no repository resolves for this push; refusing to push unscanned.' >&2
     exit 1
