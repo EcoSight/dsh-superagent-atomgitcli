@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Commands } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
-import { commentTrigger } from '../src/sources/gitcode-trigger.ts'
+import { commentTrigger, branchCiTrigger } from '../src/sources/gitcode-trigger.ts'
 import { conversationPage, gitcodeThreadContext, readGitcode } from '../src/sources/gitcode-read.ts'
 import { GitcodeConfigSchema } from '../src/sources/gitcode.ts'
 
@@ -79,5 +79,28 @@ describe('gitcode resources', () => {
     await expect(readGitcode(commands, 'gitcode/pulls/11/reviews')).rejects.toThrow('GitCode has no review list')
     await expect(readGitcode(commands, 'gitcode/pulls/11/checks')).rejects.toThrow('CI')
     await expect(readGitcode(commands, 'gitcode/unknown')).rejects.toThrow()
+  })
+  it('reads a pipeline run\'s jobs and steps as the CI resource, and points checks at runs', async () => {
+    const run = vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
+      expect(args.slice(0, 4)).toEqual(['actions', 'job', 'list', 'r1'])
+      expect(args).toContain('-R')
+      expect(args).toContain('infra-test/gctest1')
+      return JSON.stringify([{ id: 'j1', name: 'Check', status: 'FAILED',
+        steps: [{ name: 'Checkout', status: 'COMPLETED' }, { name: 'Project checks', status: 'FAILED' }] }])
+    })
+    const value = await readGitcode(commands, 'gitcode/runs/r1') as { jobs: { name: string; status: string; steps: { name: string }[] }[] }
+    expect(value.jobs).toHaveLength(1)
+    expect(value.jobs[0]).toMatchObject({ id: 'j1', name: 'Check', status: 'FAILED' })
+    expect(value.jobs[0]!.steps.map(step => step.name)).toEqual(['Checkout', 'Project checks'])
+    expect(run).toHaveBeenCalledTimes(1)
+    await expect(readGitcode(commands, 'gitcode/runs/r1/checks')).rejects.toThrow('gitcode/runs')
+  })
+  it('serves a branch-CI trigger as its own context, the trigger text its whole message', async () => {
+    const trigger = branchCiTrigger('main', 'sha1234', 2, { number: 4, id: 'r1' }, 'CI failed and recovered once',
+      'https://gitcode.com/infra-test/gctest1/commits/detail/sha1234')
+    expect(gitcodeThreadContext.messageId!(trigger)).toBe(trigger.url)
+    const read = await gitcodeThreadContext.read(commands, trigger, 'thread', undefined, config)
+    expect(read.status).toBe('branch_ci')
+    expect(read.messages).toEqual([{ id: trigger.url, from: 'CI', at: trigger.at, text: 'CI failed and recovered once', bot: true }])
   })
 })
