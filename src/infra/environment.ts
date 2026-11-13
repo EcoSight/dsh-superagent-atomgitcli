@@ -97,26 +97,47 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  // `gc repo sync` delivers content without a git push, which the secret scan below guards; refuse it and point at the scanned path.
-  const noSync = 'if [ "$1" = repo ] && [ "$2" = sync ]; then\n'
-    + "  echo 'gc repo sync delivers content without a scanned push; use git push, which dsh-superagent scans for secrets.' >&2\n  exit 1\nfi\n"
+  // `gc repo sync` delivers content without a git push, which the secret scan below guards; refuse it and point at
+  // the scanned path. Global flags may precede the subcommand, so the first two non-flag arguments name it.
+  const noSync = `gcFirst= gcSecond=
+for argument in "$@"; do
+  case "$argument" in
+    -*) continue ;;
+  esac
+  if [ -z "$gcFirst" ]; then gcFirst=$argument
+  elif [ -z "$gcSecond" ]; then gcSecond=$argument; break
+  fi
+done
+if [ "$gcFirst" = repo ] && [ "$gcSecond" = sync ]; then
+  echo 'gc repo sync delivers content without a scanned push; use git push, which dsh-superagent scans for secrets.' >&2
+  exit 1
+fi
+`
   // GitCode owns the backbone: the gc shim and its credential blocks are always written.
   await shim('gc', `${noSync}${run(deployment.gitcode.cli)}`)
-  // Every worker push is scanned for secrets before it leaves the worker: gitleaks over the local commits no remote
-  // has, with the repository's own .gitleaks.toml as the only tuning surface. Not a git hook — a wrapper on PATH,
-  // so `--no-verify` does not bypass it. Missing gitleaks or an unresolvable repository refuses the push (fail closed).
+  // Every worker push is scanned for secrets before it leaves the worker: gitleaks over the commits no remote has
+  // (the union of HEAD and the local branches, so detached-HEAD work is covered too), with the repository's own
+  // .gitleaks.toml as the only tuning surface. Not a git hook — a wrapper on PATH, so `--no-verify` does not bypass
+  // it. A repository the shim cannot resolve — a missing gitleaks, an unresolvable root, or a relocated repository
+  // (GIT_DIR, --git-dir, --work-tree: the scan would see a different repository than the push) — refuses (fail closed).
   await shim('git', `${withoutShims}
-subcommand= skip= capture= cvalue=
+subcommand= skip= capture= cvalue= relocate=
 for argument in "$@"; do
   if [ "$skip" = 1 ]; then [ "$capture" = 1 ] && { cvalue=$argument; capture=; }; skip=; continue; fi
   case "$argument" in
     -C) skip=1; capture=1 ;;
-    -c|--git-dir|--work-tree|--namespace) skip=1 ;;
+    --git-dir|--work-tree) skip=1; relocate=1 ;;
+    --git-dir=*|--work-tree=*) relocate=1 ;;
+    -c|--config-env|--namespace) skip=1 ;;
     -*) ;;
     *) subcommand=$argument; break ;;
   esac
 done
 if [ "$subcommand" = push ]; then
+  if [ "$relocate" ] || [ -n "$GIT_DIR" ] || [ -n "$GIT_WORK_TREE" ]; then
+    echo 'dsh-superagent: this push relocates its repository (GIT_DIR, --git-dir or --work-tree); dsh-superagent cannot scan it — run the push from inside the repository instead.' >&2
+    exit 1
+  fi
   if [ "$cvalue" ]; then root=$(git -C "$cvalue" rev-parse --show-toplevel 2>/dev/null) || root=
   else root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; fi
   if [ -z "$root" ]; then
@@ -125,7 +146,7 @@ if [ "$subcommand" = push ]; then
   fi
   if ! (cd "$root" && { config=
     [ -f .gitleaks.toml ] && config='--config .gitleaks.toml'
-    gitleaks detect --source . $config --redact --log-opts='--branches --not --remotes'
+    gitleaks detect --source . $config --redact --log-opts='HEAD --branches --not --remotes'
   }); then
     echo 'dsh-superagent: gitleaks stopped this push: remove the secret(s) it names from these commits and push again.' >&2
     echo "A false positive belongs in the repository's .gitleaks.toml; never bypass the scan." >&2
@@ -180,7 +201,7 @@ export async function verifyEnvironment(deployment: Pick<Deployment, 'gitcode' |
   const { github, stateDir } = deployment
   // The git shim's scan invocation must parse before any ticket runs (cobra validates flags even with --help):
   // a missing or too-old gitleaks is a setup problem, not a mid-ticket push failure.
-  await runAsWorker(subprocess, ['gitleaks', 'detect', '--redact', '--log-opts=x', '--help'], stateDir,
+  await runAsWorker(subprocess, ['gitleaks', 'detect', '--source', '.', '--config', 'x', '--redact', '--log-opts=x', '--help'], stateDir,
     AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => { throw new SetupError('gitleaksMissing') })
   // `-z` separates fields with NUL and never quotes paths.
   const expected = (host: string, cli: string): string[] => [`file:${workerGitConfig(stateDir)}`, credentialHelper(cli), '']
