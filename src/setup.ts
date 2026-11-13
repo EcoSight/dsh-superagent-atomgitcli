@@ -27,6 +27,7 @@ export const SETUP_PROBLEMS = {
   gitcodeCliUnset: ['gitcode', 'The agent GitCode CLI is not set.'],
   gitcodeCliMissing: ['gitcode', 'The agent GitCode CLI was not found.'],
   gitcodeRepositoryReadOnly: ['gitcode', '@{account} cannot push to {repository}.'],
+  gitleaksMissing: ['deployment', 'gitleaks is missing or too old on PATH; install a current v8 (go install github.com/zricethezav/gitleaks/v8@latest, or a package manager) — dsh-superagent scans every worker push with it.'],
   githubCliFailed: ['github', 'The optional GitHub CLI does not work.'],
   githubNoAccount: ['github', 'The optional GitHub CLI did not report a GitHub account.'],
 } as const satisfies Record<string, readonly [SetupPlace, string]>

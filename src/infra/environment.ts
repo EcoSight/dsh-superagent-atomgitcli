@@ -178,6 +178,10 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
 /** Verifies that worker git invocations resolve the deployment's GitHub credential helper. */
 export async function verifyEnvironment(deployment: Pick<Deployment, 'gitcode' | 'github' | 'stateDir'>, subprocess: SubprocessRuntime, signal: AbortSignal): Promise<void> {
   const { github, stateDir } = deployment
+  // The git shim's scan invocation must parse before any ticket runs (cobra validates flags even with --help):
+  // a missing or too-old gitleaks is a setup problem, not a mid-ticket push failure.
+  await runAsWorker(subprocess, ['gitleaks', 'detect', '--redact', '--log-opts=x', '--help'], stateDir,
+    AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => { throw new SetupError('gitleaksMissing') })
   // `-z` separates fields with NUL and never quotes paths.
   const expected = (host: string, cli: string): string[] => [`file:${workerGitConfig(stateDir)}`, credentialHelper(cli), '']
   const gitcodeHelpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://gitcode.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => '')).split('\0')
