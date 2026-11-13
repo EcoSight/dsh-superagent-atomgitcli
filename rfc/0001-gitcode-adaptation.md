@@ -288,6 +288,12 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 同日附带实证：用户自建 issue #2（@ 请求 pre-commit 检查）走 explicit 路径产出工单与 PR #2——评论流与 CI 流并行无串扰。
 
+### 推送敏感信息拦截（2026-11-13，P5——worker 本地 gitleaks 拦截闭环）
+
+框架层落地（设计 `specs/2026-11-13-worker-secret-scan-design.md`、issue #12、PR #14）：worker-bin 里的 **git shim**（PATH 首位二进制包装，非钩子、`--no-verify` 无效）在每次 `git push` 前跑 gitleaks——范围 `HEAD --branches --not --remotes`（覆盖脱管 HEAD），仓级 `.gitleaks.toml` 唯一调参面，搬仓推送（`GIT_DIR`/`--git-dir`/`--work-tree`）拒绝而非扫错仓；setup 形态探针（gitleaksMissing 码）挡在派单前；gc shim 拒 `repo sync`。终审 2 Important + 5 Minor 全部实证复现，前四项修复后合并。
+
+真实演练（issue #1 工单，密钥由 worker 自生成、值不经操作者上下文）：worker 写入 `token=ghp_<openssl rand>` 提交 → **push 被本地拦截**（github-pat 规则，exit 1）→ 按拒绝指引自愈（amend 脱敏为 `ghp_<redacted>`）→ 重推 `no leaks found` → **PR #4**（分支流水线 COMPLETED 自证）。四层纵深（凭据隔离 → 本地拦截 → CI 侧 → 人审）的第二层自此实证。
+
 ### 测试仓切换（2026-11-12，D12 修订——P4 前置就绪）
 
 新测试仓 **`atomgit-cli/dsh-superagent-test`**（私有，AtomGit-CLI 组织）替代 `infra-test/gctest1` 成为部署仓——gctest1 无流水线，P4 需要可观测 CI。当次切换实测记录：
