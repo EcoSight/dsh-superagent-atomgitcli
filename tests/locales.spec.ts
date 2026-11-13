@@ -3,6 +3,7 @@ import type { EffectKind } from '../src/app/effects.ts'
 import { en, zh, type DshSuperagentKey } from '../src/client/locales.ts'
 import { reasonLabel, type T } from '../src/client/text.ts'
 import { REASONS, USER_ERRORS } from '../src/core/index.ts'
+import { SETUP_PROBLEMS } from '../src/setup.ts'
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
 
@@ -39,6 +40,10 @@ it('words every refusal the host words by code, in both languages', () => {
 
 it('has words for every reason code the core records', () => {
   expect(Object.keys(REASONS).filter(code => code !== 'said' && !(`reason.${code}` in zh))).toEqual([])
+})
+
+it('has words for every setup problem the panel can report', () => {
+  expect(Object.keys(SETUP_PROBLEMS).filter(code => !(`setup.${code}` in zh))).toEqual([])
 })
 
 it('words the reasons agents read in the glossary\'s words: a sender on the list, a Thread', () => {

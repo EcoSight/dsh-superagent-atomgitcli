@@ -1,11 +1,11 @@
 import { execFile, spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SENSITIVE_ENV_PATTERN, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDirectory, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
+import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, verifyDirectory, verifyEnvironment, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
   from '../src/infra/environment.ts'
 import { CliError } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
@@ -38,18 +38,118 @@ describe('worker shims', () => {
     await expect(exec(join(bin, 'lark-cli'), ['im', '+chat-list'])).rejects.toMatchObject({ code: 1, stderr: 'lark-cli is unavailable: this installation has no Feishu bot.\n' })
     await expect(exec(join(bin, 'personal-gh'), [])).rejects.toMatchObject({ code: 1, stderr: 'personal-gh is blocked in this installation; use gc, which acts as agent-bot.\n' })
   })
-  it('keep `gh` and `lark-cli` working, and shim no `git`, when the blocked commands name the commands workers need', async () => {
+  it('keep `gh` and `lark-cli` working, and `git` usable through its shim, when the blocked commands name the commands workers need', async () => {
     const gh = program(join(dir, 'gh-agent'), 'echo gh "$@"'), lark = program(join(dir, 'lark-bot'), 'echo lark "$@"')
     const base = testDeployment()
     await writeEnvironment(testDeployment({ stateDir: dir, github: { ...base.github!, cli: gh }, feishu: { ...base.feishu!, cli: lark } }), ['gh', 'git', 'lark-cli'])
     const bin = workerBin(dir)
     expect([(await exec(join(bin, 'gh'), ['api', 'user'])).stdout, (await exec(join(bin, 'lark-cli'), ['im'])).stdout]).toEqual(['gh api user\n', 'lark im\n'])
-    expect(readdirSync(bin)).not.toContain('git')
+    expect(readdirSync(bin)).toContain('git')
+    expect((await exec(join(bin, 'git'), ['--version'])).stdout).toContain('git version')
+  })
+  /** A clone of a bare remote whose one commit carries the CALLHOME marker, a gitleaks double that fails on it, and the written environment. */
+  const secretRepo = async (): Promise<{ remote: string; repo: string; env: Record<string, string | undefined> }> => {
+    const remote = join(dir, 'remote.git'), repo = join(dir, 'repo')
+    await exec('git', ['init', '-q', '--bare', remote], { env: gitEnv() })
+    await exec('git', ['init', '-q', repo], { env: gitEnv() })
+    await exec('git', ['-C', repo, 'config', 'user.email', 't@example.invalid'], { env: gitEnv() })
+    await exec('git', ['-C', repo, 'config', 'user.name', 't'], { env: gitEnv() })
+    writeFileSync(join(repo, 'note.txt'), 'CALLHOME\n')
+    await exec('git', ['-C', repo, 'add', '.'], { env: gitEnv() })
+    await exec('git', ['-C', repo, 'commit', '-q', '-m', 'add the note'], { env: gitEnv() })
+    program(join(dir, 'gitleaks'), [
+      `printf '%s\\n' "$*" > '${join(dir, 'scan-argv')}'`,
+      `printf '%s\\n' "$PATH" > '${join(dir, 'scan-path')}'`,
+      `for a in "$@"; do case "$a" in --log-opts=*) opts=\${a#--log-opts=};; esac; done`,
+      'git log $opts -p 2>/dev/null | grep -q CALLHOME && { echo "leak: CALLHOME" >&2; exit 1; }',
+      'exit 0',
+    ].join('\n'))
+    await writeEnvironment(testDeployment({ stateDir: dir }), [])
+    const env = gitEnv({ GIT_CONFIG_GLOBAL: workerGitConfig(dir), GIT_CONFIG_NOSYSTEM: '1',
+      PATH: [dir, workerBin(dir), process.env.PATH ?? ''].join(':') })
+    return { remote, repo, env }
+  }
+  it('scans every push through the git shim: a secret blocks it with the guidance, the remediated push passes', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    const failure = await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(failure).toMatchObject({ code: 1 })
+    expect(failure.stderr).toContain('gitleaks stopped this push: remove the secret(s) it names from these commits and push again.')
+    expect(failure.stderr).toContain('A false positive belongs in the repository\'s .gitleaks.toml; never bypass the scan.')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout.trim()).toBe('')
+    // The scanner saw the local-branches range and ran with the shim directory stripped from its PATH (no recursion).
+    expect(readFileSync(join(dir, 'scan-argv'), 'utf8')).toContain('--log-opts=HEAD --branches --not --remotes')
+    expect(readFileSync(join(dir, 'scan-path'), 'utf8')).not.toContain(workerBin(dir))
+    // Remediate (rewrite the secret out of the commit) and the push passes; a re-push with nothing new is clean.
+    writeFileSync(join(repo, 'note.txt'), 'clean\n')
+    await exec('git', ['-C', repo, 'add', '.'], { env: gitEnv() })
+    await exec('git', ['-C', repo, 'commit', '-q', '--amend', '-m', 'clean note'], { env: gitEnv() })
+    await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env })
+    await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env })
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout).toContain('refs/heads/main')
+    // A commit on a detached HEAD reaches no local branch: the range must still cover it.
+    await exec('git', ['-C', repo, 'checkout', '-q', '--detach'], { env: gitEnv() })
+    writeFileSync(join(repo, 'note.txt'), 'CALLHOME\n')
+    await exec('git', ['-C', repo, 'commit', '-q', '-am', 'detach the leak'], { env: gitEnv() })
+    const detached = await exec(join(bin, 'git'), ['push', remote, 'HEAD:refs/heads/detached'], { cwd: repo, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(detached).toMatchObject({ code: 1 })
+    expect(detached.stderr).toContain('gitleaks stopped this push')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout).not.toContain('refs/heads/detached')
+  })
+  it('parses global flags with separate values, and refuses repository-relocating pushes', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    rmSync(join(dir, 'scan-argv'), { force: true })
+    // --config-env takes a separate value; the push is still scanned (a value mistook for the subcommand skips the scan).
+    const viaConfigEnv = await exec(join(bin, 'git'), ['--config-env', 'x=NEVER_SET', 'push', remote, 'HEAD:refs/heads/main'], { cwd: repo, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(viaConfigEnv).toMatchObject({ code: 1 })
+    expect(viaConfigEnv.stderr).toContain('gitleaks stopped this push')
+    expect(readFileSync(join(dir, 'scan-argv'), 'utf8')).toContain('--log-opts=HEAD --branches --not --remotes')
+    // A push that relocates its repository (--git-dir either form, or GIT_DIR) is refused rather than mis-scanned.
+    const other = join(dir, 'other')
+    await exec('git', ['init', '-q', other], { env: gitEnv() })
+    await exec('git', ['-C', other, 'config', 'user.email', 't@example.invalid'], { env: gitEnv() })
+    await exec('git', ['-C', other, 'config', 'user.name', 't'], { env: gitEnv() })
+    writeFileSync(join(other, 'clean.txt'), 'ok\n')
+    await exec('git', ['-C', other, 'add', '.'], { env: gitEnv() })
+    await exec('git', ['-C', other, 'commit', '-q', '-m', 'clean'], { env: gitEnv() })
+    const relocated = await exec(join(bin, 'git'), [`--git-dir=${repo}/.git`, 'push', remote, 'HEAD:refs/heads/via-git-dir'], { cwd: other, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(relocated).toMatchObject({ code: 1 })
+    expect(relocated.stderr).toContain('relocates its repository')
+    const viaEnv = await exec(join(bin, 'git'), ['push'], { cwd: other, env: { ...env, GIT_DIR: `${repo}/.git` } }).catch(error => error as { code?: number; stderr?: string })
+    expect(viaEnv).toMatchObject({ code: 1 })
+    expect(viaEnv.stderr).toContain('relocates its repository')
+    expect((await exec('git', ['ls-remote', remote], { env: gitEnv() })).stdout).not.toContain('via-git-dir')
+  })
+  it('passes other git subcommands through unscanned, resolves -C, and fails closed outside a repository', async () => {
+    const { remote, repo, env } = await secretRepo()
+    const bin = workerBin(dir)
+    rmSync(join(dir, 'scan-argv'), { force: true })
+    await exec(join(bin, 'git'), ['status'], { cwd: repo, env })
+    await exec(join(bin, 'git'), ['log', '--oneline'], { cwd: repo, env })
+    await exec(join(bin, 'git'), ['-C', repo, 'status'], { cwd: dir, env })
+    expect(existsSync(join(dir, 'scan-argv'))).toBe(false)
+    // A -C push from outside the repository still scans the -C repository and blocks its secret.
+    const viaC = await exec(join(bin, 'git'), ['-C', repo, 'push', remote, 'HEAD:refs/heads/main'], { cwd: dir, env }).catch(error => error as { code?: number; stderr?: string })
+    expect(viaC).toMatchObject({ code: 1 })
+    expect(viaC.stderr).toContain('gitleaks stopped this push')
+    // With no -C and no repository at the caller's directory, the push is refused unscanned rather than passed.
+    const outside = await exec(join(bin, 'git'), ['push'], { cwd: join(dir, 'real'), env }).catch(error => error as { code?: number; stderr?: string })
+    expect(outside).toMatchObject({ code: 1 })
+    expect(outside.stderr).toContain('no repository resolves for this push; refusing to push unscanned')
+  })
+  it('refuses gc repo sync, which would deliver content without a scanned push', async () => {
+    await writeEnvironment(testDeployment({ stateDir: dir }), [])
+    await expect(exec(join(workerBin(dir), 'gc'), ['repo', 'sync', '--target-repo', 'x/y'])).rejects.toMatchObject({ code: 1,
+      stderr: 'gc repo sync delivers content without a scanned push; use git push, which dsh-superagent scans for secrets.\n' })
+    // Global flags before the subcommand must not slip the refusal.
+    await expect(exec(join(workerBin(dir), 'gc'), ['--no-interactive', 'repo', 'sync'])).rejects.toMatchObject({ code: 1,
+      stderr: 'gc repo sync delivers content without a scanned push; use git push, which dsh-superagent scans for secrets.\n' })
   })
   it('replace only what dsh-superagent wrote and refuse anything else in its places', async () => {
     await writeEnvironment(testDeployment({ stateDir: dir }), ['old-cli'])
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gc', 'gh', 'lark-cli'])
+    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gc', 'gh', 'git', 'lark-cli'])
     // A file that merely contains the marker on a later line, a symlink to a shim, and a foreign gitconfig are all rejected.
     writeFileSync(join(workerBin(dir), 'notes'), `notes\nmore\n${readFileSync(join(workerBin(dir), 'gh'), 'utf8').split('\n')[1]}\n`)
     await expect(writeEnvironment(testDeployment({ stateDir: dir }), [])).rejects.toThrow(`${join(workerBin(dir), 'notes')} was not written by dsh-superagent`)
@@ -66,7 +166,7 @@ describe('worker shims', () => {
     const legacy = (file: string, name: string) => writeFileSync(file, readFileSync(file, 'utf8').replace('Written by dsh-superagent', `Written by ${name}`))
     legacy(join(workerBin(dir), 'old-cli'), 'dsh-tag'); legacy(join(workerBin(dir), 'older-cli'), 'dsh-freelancer'); legacy(workerGitConfig(dir), 'dsh-go')
     await writeEnvironment(testDeployment({ stateDir: dir }), [])
-    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gc', 'gh', 'lark-cli'])
+    expect(readdirSync(workerBin(dir)).sort()).toEqual(['gc', 'gh', 'git', 'lark-cli'])
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toContain('Written by dsh-superagent')
   })
 })
@@ -130,6 +230,30 @@ const subprocess = (config: string): SubprocessRuntime => ({
     return { done, collected: { stdout: reader('stdout'), stderr: reader('stderr') } }
   },
 }) as unknown as SubprocessRuntime
+describe('the gitleaks setup probe', () => {
+  const probe = (gitleaksOnPath: boolean) => {
+    const deployment = testDeployment({ stateDir: dir })
+    const answer = (stdout: string) => ({ done: Promise.resolve({ exitCode: 0 }),
+      collected: { stdout: { readFrom: () => ({ text: stdout }) }, stderr: { readFrom: () => ({ text: '' }) } } })
+    const helpers = (cli: string): string => [`file:${workerGitConfig(dir)}`, credentialHelper(cli), ''].join('\0')
+    return { spawn: vi.fn((args: { argv: string[] }) => {
+      if (args.argv[0] === 'gitleaks') {
+        if (!gitleaksOnPath) throw new Error('spawn gitleaks ENOENT')
+        return answer('')
+      }
+      const cli = args.argv.includes('credential.https://github.com.helper') ? deployment.github!.cli : deployment.gitcode.cli
+      return answer(helpers(cli))
+    }) } as unknown as SubprocessRuntime
+  }
+  it('fails setup with gitleaksMissing when the scan invocation cannot run, and passes when it can', async () => {
+    const deployment = testDeployment({ stateDir: dir })
+    await expect(verifyEnvironment(deployment, probe(false), new AbortController().signal)).rejects.toMatchObject({ place: 'deployment', code: 'gitleaksMissing' })
+    const working = probe(true)
+    await expect(verifyEnvironment(deployment, working, new AbortController().signal)).resolves.toBeUndefined()
+    expect(working.spawn).toHaveBeenCalledWith(expect.objectContaining({ argv: ['gitleaks', 'detect', '--source', '.', '--config', 'x', '--redact', '--log-opts=x', '--help'] }))
+  })
+})
+
 describe('ticket directory check', () => {
   const signal = new AbortController().signal
   const env = () => gitEnv({ GIT_CONFIG_GLOBAL: join(dir, 'global'), GIT_CONFIG_NOSYSTEM: '1' })

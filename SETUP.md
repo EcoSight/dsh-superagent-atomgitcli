@@ -18,13 +18,13 @@ The setup follows [docs/000-philosophy.md](docs/000-philosophy.md): it takes as 
 Run from this checkout, once, and keep the result to yourself:
 
 ```sh
-node -v; pnpm -v; git --version; tmux -V; python3 --version; gc --version | head -1; dsh --version
+node -v; pnpm -v; git --version; tmux -V; python3 --version; gc --version | head -1; dsh --version; command -v gitleaks
 gc api user
 command -v lark-cli
 grep -l -E 'id: dsh-superagent\b' "${DSH_HOME:-$HOME/.dsh}"/profiles/*/cordis.patch.yml 2>/dev/null
 ```
 
-- **Prerequisites:** Node.js 22.19+ or 24+, pnpm, git 2.32+, tmux, Python 3.8+, GitCode CLI (`gc`) 0.16.0+, and DSH within the `engines.dsh` range of `package.json`. A missing one becomes an item of the plan, not a question. DSH also needs a model provider; if the operator has never run DSH with a model, configuring one is an operator step.
+- **Prerequisites:** Node.js 22.19+ or 24+, pnpm, git 2.32+, tmux, Python 3.8+, GitCode CLI (`gc`) 0.16.0+, gitleaks (a current v8 — every worker push is scanned with it), and DSH within the `engines.dsh` range of `package.json`. A missing one becomes an item of the plan, not a question. DSH also needs a model provider; if the operator has never run DSH with a model, configuring one is an operator step.
 - **Operator login:** the `gc api user` result is the operator's own GitCode login, used as the recommendation in question 5.
 - **Existing profile:** a profile with a `dsh-superagent` entry is an earlier setup: ask whether to continue it, keep its configuration, and read Upgrade in `docs/006-deployment.md`.
 
