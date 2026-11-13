@@ -57,4 +57,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 环境要求
 
-Node ^22.19 或 ≥24，pnpm；`gc`（GitCode CLI ≥0.17.0，含 `auth git-credential`）；`gh`（GitHub 操作）；DSH 运行时 0.2.1-rc.5 已装（profile `superagent`，端口 3082，真实 E2E 已跑通——见 RFC M2 状态）。
+Node ^22.19 或 ≥24，pnpm；`gc`（GitCode CLI ≥0.17.0，含 `auth git-credential`）；`gh`（GitHub 操作）；`gitleaks`（当前 v8——worker 每次推送本地扫描用，setup 有形态探针）；DSH 运行时 0.2.1-rc.5 已装（profile `superagent`，端口 3082，真实 E2E 已跑通——见 RFC M2 状态）。
