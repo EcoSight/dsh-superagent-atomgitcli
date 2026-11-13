@@ -4,7 +4,7 @@ import type { Trigger } from '../core/index.ts'
 import { validItems, type Commands } from '../infra/commands.ts'
 import type { ContextMessage, ContextPartName, ThreadContext } from './kind.ts'
 import type { GitcodeConfig } from './gitcode.ts'
-import { GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, type GitcodeComment } from './gitcode-trigger.ts'
+import { GitcodeCommentSchema, GitcodeIssueSchema, GitcodeJobSchema, GitcodePullSchema, type GitcodeComment } from './gitcode-trigger.ts'
 
 /** The agent-safe flag tail every gc invocation carries. */
 const FLAGS = ['--no-interactive', '--no-update-check']
@@ -58,6 +58,11 @@ async function discussionMessages(commands: Commands, number: string, discussion
 export const gitcodeThreadContext: ThreadContext<GitcodeConfig> = {
   messageId: trigger => trigger.meta.commentId != null ? String(trigger.meta.commentId) : trigger.url ?? '',
   read: async (commands: Commands, trigger: Trigger, part: ContextPartName, cursor: string | undefined) => {
+    // The default branch's CI has no conversation; its Trigger is its context.
+    if (typeof trigger.meta.branch === 'string') {
+      const message = { id: trigger.url ?? trigger.id, from: 'CI', at: trigger.at, text: trigger.text, bot: true as const }
+      return { messages: [message], body: { status: 'branch_ci', messages: [message] }, status: 'branch_ci' }
+    }
     const kind = trigger.meta.kind === 'pull' ? 'pull' : 'issue'
     const number = String(trigger.meta.number ?? '')
     if (kind === 'pull' && typeof trigger.meta.discussionId === 'string') {
@@ -86,7 +91,16 @@ export async function readGitcode(commands: Commands, resource: string): Promise
       from: detail.user.login, at: detail.created_at ?? '', text: `${detail.title}\n\n${detail.body ?? ''}`, url: detail.html_url }
   }
   if (/\/reviews(\/?|\/\d+)$/.test(resource)) throw new Error('GitCode has no review list: reviews are write-only and not read as a resource')
-  if (/\/checks(\/?|\/\d+)$/.test(resource)) throw new Error('GitCode CI arrives through P4 pipelines, not as a resource')
+  if (/\/checks(\/?|\/\d+)$/.test(resource)) throw new Error('GitCode CI is read as pipeline runs: use gitcode/runs/<run-id>')
+  const runJobs = /^gitcode\/runs\/([A-Za-z0-9-]+)\/?$/.exec(resource)
+  if (runJobs) {
+    const account = commands.deployment.gitcode
+    if (!account) throw new Error('The GitCode Source has no resolved account')
+    const jobs = z.array(GitcodeJobSchema).parse(JSON.parse(await commands.run(account.cli,
+      ['actions', 'job', 'list', runJobs[1]!, '-R', account.repository, '--json', ...FLAGS])))
+    return { jobs: jobs.map(job => ({ id: job.id, name: job.name, status: job.status,
+      steps: (job.steps ?? []).map(step => ({ name: step.name ?? '', status: step.status ?? '' })) })) }
+  }
   const match = /^gitcode\/(issues|pulls)\/([1-9]\d*)\/(comments|thread)(?:\/([1-9]\d*))?$/.exec(resource)
   if (!match) throw new Error(`Unknown GitCode resource: ${resource}; use gitcode/issues/<n>, gitcode/pulls/<n>, or append /comments/<page> or /thread/<comment-id>`)
   const [, kind, number, section, argument] = match

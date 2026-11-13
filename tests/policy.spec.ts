@@ -5,6 +5,7 @@ import { migrateSettings } from '../src/app/migration.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { feishuKind } from '../src/sources/feishu.ts'
 import { githubKind } from '../src/sources/github.ts'
+import { gitcodeKind } from '../src/sources/gitcode.ts'
 import type { Thread, Ticket, Trigger } from '../src/core/index.ts'
 
 const MEMBER = 'ou_alice'
@@ -482,5 +483,36 @@ describe('bots and events without a sender', () => {
       ['pulls', { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false }],
       ['comments', { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false }],
       ['ci', { listedUnaddressed: false, unlistedAddressed: false, unlistedUnaddressed: false }]])
+  })
+})
+
+describe('gitcode CI admission', () => {
+  const observing = (config: Record<string, unknown>, admission: Record<string, unknown> = {}): Settings => SettingsSchema.parse({
+    policy: { sources: { gitcode: { allowed: [{ id: 'alice' }], admission } } }, eval: { mode: 'auto' },
+    sources: { gitcode: { enabled: true, config } } })
+  const local = (settings: Settings) => { const sources = new SourceRegistry(() => settings); sources.register(gitcodeKind)
+    return settingsPolicy(settings, sources) }
+  const ci: Trigger = { id: 'c', source: 'gitcode', threads: [{ source: 'gitcode', id: 'ci:main' }],
+    actor: { source: 'gitcode', id: '' }, human: false, at: '', text: 'Default-branch CI failed', meta: { ci: true, branch: 'main' } }
+  it('admits the default branch\'s CI through its row once observed and set, and never a PR\'s CI', () => {
+    const admission = { ci: { unlistedUnaddressed: 'inferred' } }
+    const policy = local(observing({ observeCi: true }, admission))
+    expect(policy.gate(ci, thread(), [])).toMatchObject({ admissible: true, strength: 'inferred',
+      basis: { via: 'admission', cell: 'unlistedUnaddressed', row: 'ci', observation: { mode: 'auto' } } })
+    // The cell defaults to ignore, so observing the CI changes nothing until the table says so.
+    expect(local(observing({ observeCi: true })).gate(ci, thread(), [])).toEqual({ admissible: false, reason: 'admission_ignored' })
+    expect(local(observing({ observeCi: false }, admission)).gate(ci, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
+    const pull = { ...ci, meta: { number: 9, isPr: true, ci: true } }
+    expect(policy.gate(pull, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
+    // A PR's own CI carrying the pull kind (the shape a gitcode PR-CI trigger would naturally build) stays unscoped
+    // even with observePulls on and the pulls row admitting: the kind must not route CI into the pulls row.
+    const pullsAdmitting = observing({ observePulls: true }, { ...admission, pulls: { unlistedUnaddressed: 'inferred' } })
+    const kinded = { ...ci, meta: { ci: true, kind: 'pull', number: 9, isPr: true } }
+    expect(local(pullsAdmitting).gate(kinded, thread(), [])).toEqual({ admissible: false, reason: 'not_human' })
+  })
+  it('includes the CI-recovery rule in the default rules for new deployments', () => {
+    const rules = SettingsSchema.parse({}).policy.rules
+    expect(rules.map(rule => rule.id)).toEqual(['copy', 'visual', 'ci'])
+    expect(rules.at(-1)).toMatchObject({ id: 'ci', name: 'CI recovery', enabled: true })
   })
 })

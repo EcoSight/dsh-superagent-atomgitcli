@@ -55,7 +55,10 @@ export const KV = {
   feishu: { chats: record<Record<string, boolean>>('feishu-chats'), history: family<string, [chat: string]>('feishu-history:'),
     topics: family<Record<string, string>, [chat: string]>('feishu-history-threads:'),
     seen: family<string[], [thread: string]>('thread-seen:'), initialized: family<boolean, [thread: string]>('thread-initialized:') },
-  /** GitCode Source: per-stream read cursor (`since`) and switch-on times, reset by switching a stream off; per-thread comment cursor. */
+  /** GitCode Source: per-stream read cursor (`since`) and switch-on times, reset by switching a stream off; per-thread comment cursor; default-branch CI state (failing-set machine). */
   gitcode: { stream: family<{ since: string; started: Record<string, string> }, [stream: string]>('gitcode-stream:'),
-    cursor: family<string, [thread: string]>('gitcode-cursor:') },
+    cursor: family<string, [thread: string]>('gitcode-cursor:'),
+    /** Default-branch CI: `failures` is the observed failing job names (a switch-off clears it, a rename re-baselines), `revision` numbers trigger ids and is never reset, `runs` caches each workflow's latest observed run so unchanged runs cost no job reads. */
+    branchCi: record<{ branch?: string; failures?: string[]; revision: number;
+      runs?: Record<string, { id: string; jobs: { name: string; id: string }[] }> }>('gitcode-branch-ci') },
 }

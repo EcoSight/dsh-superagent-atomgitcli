@@ -5,7 +5,9 @@ import { GitcodeAccountSchema } from '../deployment.ts'
 import { CliError, validItems, type Tally } from '../infra/commands.ts'
 import { sameName } from '../infra/text.ts'
 import { KV } from '../kv.ts'
-import { commentTrigger, issueTrigger, pullTrigger, GitcodeCommentSchema, GitcodeIssueSchema, GitcodePullSchema, SOURCE } from './gitcode-trigger.ts'
+import { commentTrigger, issueTrigger, pullTrigger, branchCiTrigger, ciSummary, gitcodeCommit,
+  GitcodeCommentSchema, GitcodeIssueSchema, GitcodeJobSchema, GitcodePullSchema, GitcodeRepoSchema, GitcodeRunSchema,
+  SOURCE, type CiFailure, type GitcodeRun } from './gitcode-trigger.ts'
 import { observePull, readPull, type Pull } from './gitcode-pull.ts'
 import { gitcodeLink, sendGitcode } from './gitcode-channel.ts'
 import { gitcodeThreadContext } from './gitcode-read.ts'
@@ -20,6 +22,8 @@ export const GitcodeConfigSchema = GitcodeAccountSchema.extend({
   observeIssues: z.boolean().default(false), observePulls: z.boolean().default(false),
   // No notifications API exists on GitCode, so the comment stream is the mention channel and defaults to on (RFC D3).
   observeComments: z.boolean().default(true),
+  // The default branch's pipeline is watched by default too (P4): a failure is the autonomous-fix trigger.
+  observeCi: z.boolean().default(true),
 }).strict()
 export type GitcodeConfig = z.infer<typeof GitcodeConfigSchema>
 const OBSERVED = { issues: 'observeIssues', pulls: 'observePulls', comments: 'observeComments' } as const
@@ -45,10 +49,15 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
       hint: { zh: '打开后，没有 @ 智能体的新 PR 也会收到，由策略的接收表决定是否成为候选。', en: 'New pull requests that do not mention the agent are received too, and the Policy\'s admission table decides whether they become candidates.' } },
     { key: 'observeComments', type: 'switch', label: { zh: '接收仓库里的评论', en: 'Receive comments in the repository' },
       hint: { zh: 'GitCode 没有账号通知，评论流是 @ 的来源，默认打开。策略的接收表决定哪些评论成为候选。', en: 'GitCode has no account notifications, so the comment stream is where mentions arrive; it is on by default. The Policy\'s admission table decides which comments become candidates.' } },
+    { key: 'observeCi', type: 'switch', label: { zh: '接收默认分支的 CI', en: 'Receive the default branch\'s CI' },
+      hint: { zh: '默认分支的流水线失败与恢复会收到，由策略的接收表决定是否成为候选。GitCode 没有通知，默认打开。', en: 'Failures of the default branch\'s pipeline, and its recovery, are received; the Policy\'s admission table decides whether they become candidates. GitCode has no notifications, so it is on by default.' } },
   ],
   health: [SOURCE],
   // A comment joins the comments row; an issue or pull joins its own; everything is listened to.
   scope: ({ meta }, config) => {
+    // CI is scoped only as the default branch's; a PR's own CI (no branch) stays unscoped whatever kind it carries (P4 ruling: main only).
+    if (meta.ci === true) return typeof meta.branch === 'string'
+      ? { listened: true, observed: config.observeCi, row: 'ci' } : { listened: true, observed: false }
     if (meta.commentId != null) return { listened: true, observed: config.observeComments, row: 'comments' }
     if (meta.kind === 'issue') return { listened: true, observed: config.observeIssues, row: 'issues' }
     if (meta.kind === 'pull') return { listened: true, observed: config.observePulls, row: 'pulls' }
@@ -84,7 +93,11 @@ export const gitcodeKind: SourceKind<GitcodeConfig> = {
         ({ id, label, note: note(observed), cells: { listedUnaddressed: !!observed, unlistedAddressed: true, unlistedUnaddressed: !!observed } })
       return [row('issues', { zh: '新 Issue', en: 'New Issues' }, config.observeIssues),
         row('pulls', { zh: '新 PR', en: 'New pull requests' }, config.observePulls),
-        row('comments', { zh: '评论', en: 'Comments' }, config.observeComments)]
+        row('comments', { zh: '评论', en: 'Comments' }, config.observeComments),
+        // CI has no sender, so only the cell of a sender off the list who does not address the agent applies.
+        { id: 'ci', label: { zh: '默认分支的 CI', en: 'Default branch CI' },
+          note: config.observeCi ? { zh: '接收', en: 'Received' } : { zh: '不接收', en: 'Not received' },
+          cells: { listedUnaddressed: false, unlistedAddressed: false, unlistedUnaddressed: !!config.observeCi } }]
     },
   },
   environment: {
@@ -144,6 +157,15 @@ export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promi
     if (!config[OBSERVED[stream]]) { ctx.state.set(KV.gitcode.stream(stream), undefined); continue }
     try { await readStream(ctx, round, stream) }
     catch (error) { if (!stopped(ctx, round)) round.failures.push(`${stream}: ${String(error)}`) }
+  }
+  // The default branch's CI is its own observation, not a cursor stream: switching it off clears the baseline
+  // (the failing set and the run cache) but keeps the revision counter, so future trigger ids stay unique.
+  if (!config.observeCi) {
+    const seen = ctx.state.get(KV.gitcode.branchCi)
+    ctx.state.set(KV.gitcode.branchCi, seen && { revision: seen.revision })
+  } else {
+    try { await pollBranchCi(ctx, round) }
+    catch (error) { if (!stopped(ctx, round)) round.failures.push(`default branch CI: ${String(error)}`) }
   }
   // Subscribed issue and pull threads read their comments the same way; a failing read records pollError on the Thread.
   // A 404 is a deleted thread and stays quiet, but any other persistent failure also fails the round, so a permanently
@@ -215,6 +237,8 @@ function nameThread(ctx: SourceContext, id: string, number: string, title: strin
 /** Reads a subscribed issue or pull thread: repairs its metadata once, then takes in comments newer than its cursor. */
 async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Promise<void> {
   const id = thread.ref.id
+  // The default branch's CI Thread has no Issue or pull to read; its CI arrives as Triggers.
+  if (id.startsWith('ci:')) return
   const kind = id.startsWith('issue:') ? 'issue' : id.startsWith('pull:') ? 'pull' : undefined
   const number = kind ? id.slice(kind.length + 1) : ''
   if (!kind || !number) throw new Error(`Subscribed thread has no GitCode issue or pull number: ${id}`)
@@ -260,6 +284,59 @@ function translate(stream: Stream, item: Record<string, unknown>, agent: string,
   const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
   const number = comment?.target?.issue?.number
   return comment && number != null ? commentTrigger(comment, { kind: 'issue', number }, agent) : undefined
+}
+
+/**
+ * Reads the default branch's pipeline and triggers on changes of its failing set: the failed jobs of each workflow's
+ * newest run at the branch HEAD. The first observation (or a renamed default branch) is only a baseline; runs still in
+ * flight retain the previous set, so recovery is reported once everything finished; a run's failed jobs are cached by
+ * its run id, so an unchanged run costs no job reads (github `pollBranchCi` parity, on the Actions family).
+ */
+async function pollBranchCi(ctx: SourceContext, round: Round): Promise<void> {
+  const account = ctx.deployment.gitcode!
+  const repository = account.repository
+  const branch = GitcodeRepoSchema.parse(JSON.parse(await gcApi(ctx, `repos/${repository}`))).default_branch
+  if (!branch) throw new Error('The repository reports no default branch')
+  const head = z.looseObject({ sha: z.string() }).parse(JSON.parse(await gcApi(ctx, `repos/${repository}/commits/${encodeURIComponent(branch)}`))).sha
+  const flags = ['--no-interactive', '--no-update-check']
+  const action = async (args: string[]): Promise<string> => ctx.commands.withSignal(round.signal).run(account.cli, [...args, ...flags])
+  const listed = z.array(GitcodeRunSchema).parse(JSON.parse(await action(['actions', 'run', 'list', '-R', repository,
+    '--branch', branch, '--commit', head, '--json'])))
+  const newest = new Map<string, GitcodeRun>()
+  for (const item of listed) if (item.head_sha === head && !newest.has(item.workflow_id)) newest.set(item.workflow_id, item)
+  const previous = ctx.state.get(KV.gitcode.branchCi)
+  const known = previous?.branch === branch ? previous.failures : undefined
+  const runs: Record<string, { id: string; jobs: { name: string; id: string }[] }> = {}
+  const failed: { name: string; id: string }[] = []
+  for (const [workflow, item] of newest) {
+    // In-flight and green runs cache nothing, so a run that finishes after a RUNNING observation is still read.
+    if (item.status !== 'FAILED') continue
+    const cached = previous?.runs?.[workflow]
+    const jobs = cached && cached.id === item.workflow_run_id ? cached.jobs
+      : z.array(GitcodeJobSchema).parse(JSON.parse(await action(['actions', 'job', 'list', item.workflow_run_id, '-R', repository, '--json'])))
+        .filter(job => job.status === 'FAILED').map(job => ({ name: job.name, id: job.id }))
+    runs[workflow] = { id: item.workflow_run_id, jobs }
+    failed.push(...jobs)
+  }
+  const names = [...new Set(failed.map(job => job.name))].sort()
+  const inFlight = (status: string): boolean => status === 'RUNNING' || status === 'PAUSED' || status === 'SUSPEND'
+  const anyInFlight = [...newest.values()].some(item => inFlight(item.status))
+  // Retain the previous failures while runs are in flight, so recovery is reported once everything finished.
+  const now = names.length || !anyInFlight ? names : known ?? []
+  let revision = previous?.revision ?? 0
+  if (known && JSON.stringify(now) !== JSON.stringify(known)) {
+    revision += 1
+    const failing: CiFailure[] = [...newest.entries()].flatMap(([workflow, item]) => {
+      const jobs = runs[workflow]?.jobs ?? []
+      return jobs.length ? [{ workflow: item.workflow_name ?? workflow, runNumber: item.run_number, runId: item.workflow_run_id, jobs }] : []
+    })
+    const first = failing[0]
+    const run = first ? { number: first.runNumber, id: first.runId } : { number: listed[0]?.run_number ?? 0, id: listed[0]?.workflow_run_id ?? '' }
+    await ctx.receive(branchCiTrigger(branch, head, revision, run,
+      ciSummary(repository, branch, head, failing, known), gitcodeCommit(repository, head)))
+    ctx.threads.describe(`${SOURCE}:ci:${branch}`, { label: `CI on ${branch}`, facts: { ci: { value: now.length ? `${now.length} failing` : 'green' } } })
+  }
+  ctx.state.set(KV.gitcode.branchCi, { branch, failures: now, revision, runs })
 }
 
 export const name = 'dsh-superagent-gitcode'
