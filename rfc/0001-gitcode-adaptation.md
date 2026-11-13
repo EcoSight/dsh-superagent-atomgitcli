@@ -280,6 +280,14 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 遗留备忘：`observeIssues` 默认关（D3），新 Issue 正文的 @ 不触发工单——需评论或在设置里打开接收新 Issue。
 
+### M3 状态（2026-11-13，P4 完成——CI 触发真实环境闭环）
+
+真实演练全链路实证（`atomgit-cli/dsh-superagent-test`，受控失败杠杆 `.ci/signal`）：推 `fail` → run #7 FAILED（**零人工评论**）→ `gitcode-ci:branch:main:1` 触发（失败集 ∅→[Check]，基线后首次集合变化）→ 四道闸门按设计工作（接收 observeCi 默认开 → 准入存储格 inferred（发布 PUT 设定）→ 评估 auto → 规则 `ci` 匹配）→ **inferred 工单 29a2a699** → worker 依触发文本的 run/job 指引读失败日志 → **PR #3 "fix: restore CI signal to 'ok'"**（+1/-1 精准修复，修复分支 MR 流水线 COMPLETED 自证）→ 人合并（D6）→ run #9 COMPLETED（main 恢复绿）→ **恢复触发**（revision 2，received 9→10，主 Session 评估为无需新工作，落工单线程）→ 工单 ended/merged。
+
+发布 PUT（存量部署一次性）：policy 保存为三规则（copy/visual/ci）+ `gitcode.admission.ci.unlistedUnaddressed = inferred`（同一次保存）。同集合持续失败不重复触发（防风暴语义实证）。P4 计划 8 任务全部完成（mock 级 `pnpm check` 1286/1286 + 上列真实闭环）。
+
+同日附带实证：用户自建 issue #2（@ 请求 pre-commit 检查）走 explicit 路径产出工单与 PR #2——评论流与 CI 流并行无串扰。
+
 ### 测试仓切换（2026-11-12，D12 修订——P4 前置就绪）
 
 新测试仓 **`atomgit-cli/dsh-superagent-test`**（私有，AtomGit-CLI 组织）替代 `infra-test/gctest1` 成为部署仓——gctest1 无流水线，P4 需要可观测 CI。当次切换实测记录：
