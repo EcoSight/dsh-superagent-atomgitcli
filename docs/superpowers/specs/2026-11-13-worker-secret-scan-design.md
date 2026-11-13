@@ -17,9 +17,9 @@
 
 3. 💡 **拦截点 = git 命令的 shim**（worker PATH 首位即 shim 目录——`gc` 变账号包装器的同一机制）。**不是 pre-commit 钩子**：worker 是全权限自主模型，钩子可 `--no-verify` 绕过；shim 是二进制层包装，worker 调 `git push` 必先过扫描。防递归免费获得（既有 `withoutShims` 先剥 shim 目录再转发，gitleaks 内部调真 git 不回环）。
 4. 💡 **只拦 `git push`**（泄露边界是"推到远端"；commit-time 拦截需要 staged-diff 扫描，收益低复杂度高——非目标）。argv 解析：跳过全局旗标（`-C/-c/--git-dir/--work-tree/--namespace` 及其值），第一个子命令为 `push` 才拦截。
-5. 💡 **扫描范围 = 本 worker 新增提交**：`gitleaks detect --log-opts="HEAD --not --remotes"`（克隆后不在任何远端引用上的提交；重推已扫内容为空范围自然放行）。扫描源 = 仓库根（`-C` 值或 `rev-parse --show-toplevel`；解析失败 **fail-closed**）。**不扫存量历史**——那不是 worker 的责任。
+5. 💡 **扫描范围与根解析**（builder 检查裁定）：范围 = `--branches --not --remotes`（全部本地未推提交——覆盖非 HEAD 分支与 `git push --all`；worker 克隆里的全部本地提交都是它自己的工作，扫描无害且更安全）。**根解析**：有 `-C` 时 `git -C <值> rev-parse --show-toplevel`（子目录自动解析到仓库根，仓级 `.gitleaks.toml` 随根可达），否则 cwd 的 `rev-parse --show-toplevel`；**任一失败即 fail-closed 拒绝**，绝不回退 `.`（回退即 fail-open）。**不扫存量远端历史**——那不是 worker 的责任。
 6. 💡 **仓级 `.gitleaks.toml` 优先**（存在即 `--config`）：假阳性与 allowlist 是仓库级知识（本仓夹具里的假 token 即例）；无配置用 gitleaks 默认规则。
-7. 💡 **fail-closed + setup 探针**：gitleaks 缺失时 setup 阶段报新错误码 `gitleaksMissing`（place=deployment），工单根本不派发；shim 内缺失同样拒绝推送（后盾）。绝不 fail-open 静默放行。
+7. 💡 **fail-closed + 形态验证探针**（builder 检查裁定）：调用形态 `gitleaks detect --source . --redact --log-opts="…"`——**`--redact` 用裸旗标**（新版 uint 默认 100、旧版布尔，两种二进制都解析）；`detect` 而非 `git` 子命令（旧版无 `git` 子命令，`detect` 全系可用）。setup 探针**不只看退出码**：以实际旗标组合做形态检查（旧版旗标不解析即失败），缺失或过旧统一报 `gitleaksMissing`（文案覆盖两种情况）——防"探针通过、每次推送旗标报错"的 fail-stuck。shim 内缺失同样拒绝（后盾）。绝不 fail-open 静默放行。
 8. 💡 **报错自解释、输出脱敏**（`--redact=100`）：拒绝信息写明"移除所列密钥后重推；误报进仓库 `.gitleaks.toml`，不许绕过扫描"——worker **自愈**（与 CI 失败→自修同回路）。
 9. 💡 **无设置开关**：框架强制。仓级 `.gitleaks.toml` 是唯一调参面（YAGNI：一个"关掉安全门"的开关本身就是泄露面）。
 
@@ -28,7 +28,8 @@
 - 环境要求变更：宿主机需 `gitleaks` 于 PATH（本机已具备：`/home/wpf/go/bin/gitleaks`；文档同步 SETUP/006/CLAUDE.md）。
 - 测试不依赖真 gitleaks：集成测试用**假 gitleaks 夹具**（按标记串决定成败），不触网。
 - 既有断言反转：`tests/environment.spec.ts:41`「shim no `git`」及两处 shim 目录清单断言（:52/:69）随特性更新——git 进入目录清单。
-- 绕过诚实性：绝对路径直呼真 git、`gc api` 直传仍可绕——shim 挡**常规路径**，CI 侧扫描与人审兜底（纵深防御，非 OS 级边界，与 environment.ts 头注释的既有定位一致）。
+- 绕过清单（诚实性，builder 检查补全）：绝对路径直呼真 git、`gc api` 直传（纵深防御其余层覆盖）；**git 别名**（`git pp` 解析发生在真 git 内，shim 看不到 push 子命令——接受为已知绕过并写入文档）；**`gc repo sync`** 不走 git push——在 gc shim 里**拒绝**（指引改用会被扫描的 `git push`）。
+- 既有断言反转（builder 检查补全清单）：`tests/environment.spec.ts:41/:52/:69` **及** `tests/runtime.spec.ts:1007/:1012/:1039/:1041`（worker-bin 目录清单）——git 进入目录清单。
 - `src/core/**` 不动；无 KV/触发/线程面（无 G2 命名约束）。
 
 ## 组件
@@ -38,9 +39,10 @@
 | `src/infra/environment.ts` `writeEnvironment` | 新增 `git` shim：剥 shim 目录 → 解析子命令 → `push` 则按上列参数跑 gitleaks（含自解释失败信息）→ `exec git "$@"` |
 | `src/infra/environment.ts` `verifyEnvironment` | 新增 `gitleaks version` 探针（经 `runAsWorker`，worker PATH 解析）→ 缺失抛 `SetupError('gitleaksMissing')` |
 | `src/setup.ts` | 新错误码 `gitleaksMissing`（place=deployment，文案含安装指引） |
-| locale 三处 | `zh.json`/`en.json`/`locales.ts` 的 `setup.gitleaksMissing` 键（locales.spec 强制同步） |
+| locale | **`src/client/locales.ts` 单处**（repo 惯例，builder 检查纠正：setup 码的文案来自 `SETUP_PROBLEMS`，`locale/*.json` 只承载 meta.*）——`setup.gitleaksMissing` 键，并新增覆盖断言（遍历 `SETUP_PROBLEMS` 码 ↔ locales.ts TEXT 键，堵住"新增码漏配文案"） |
+| gc shim | 拒绝 `gc repo sync`（内容不经 git push 出仓；指引改用 `git push`——会被扫描） |
 | `skills/dsh-superagent-gitcode/SKILL.md` | 一句：推送会被本地扫描，被拒即修误报入仓级配置，绝不绕过 |
-| `docs/006-deployment.md` / `CLAUDE.md` | gitleaks 环境要求、排障行（"worker 推送被拒"）、工作事实 |
+| `docs/006-deployment.md` / `SETUP.md` / `CLAUDE.md` | gitleaks 环境要求、排障行（"worker 推送被拒"）、工作事实 |
 
 ## 非目标
 
