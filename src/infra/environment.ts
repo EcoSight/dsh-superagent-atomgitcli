@@ -97,8 +97,42 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
+  // `gc repo sync` delivers content without a git push, which the secret scan below guards; refuse it and point at the scanned path.
+  const noSync = 'if [ "$1" = repo ] && [ "$2" = sync ]; then\n'
+    + "  echo 'gc repo sync delivers content without a scanned push; use git push, which dsh-superagent scans for secrets.' >&2\n  exit 1\nfi\n"
   // GitCode owns the backbone: the gc shim and its credential blocks are always written.
-  await shim('gc', run(deployment.gitcode.cli))
+  await shim('gc', `${noSync}${run(deployment.gitcode.cli)}`)
+  // Every worker push is scanned for secrets before it leaves the worker: gitleaks over the local commits no remote
+  // has, with the repository's own .gitleaks.toml as the only tuning surface. Not a git hook — a wrapper on PATH,
+  // so `--no-verify` does not bypass it. Missing gitleaks or an unresolvable repository refuses the push (fail closed).
+  await shim('git', `${withoutShims}
+subcommand= skip= capture= cvalue=
+for argument in "$@"; do
+  if [ "$skip" = 1 ]; then [ "$capture" = 1 ] && { cvalue=$argument; capture=; }; skip=; continue; fi
+  case "$argument" in
+    -C) skip=1; capture=1 ;;
+    -c|--git-dir|--work-tree|--namespace) skip=1 ;;
+    -*) ;;
+    *) subcommand=$argument; break ;;
+  esac
+done
+if [ "$subcommand" = push ]; then
+  if [ "$cvalue" ]; then root=$(git -C "$cvalue" rev-parse --show-toplevel 2>/dev/null) || root=
+  else root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; fi
+  if [ -z "$root" ]; then
+    echo 'dsh-superagent: no repository resolves for this push; refusing to push unscanned.' >&2
+    exit 1
+  fi
+  if ! (cd "$root" && { config=
+    [ -f .gitleaks.toml ] && config='--config .gitleaks.toml'
+    gitleaks detect --source . $config --redact --log-opts='--branches --not --remotes'
+  }); then
+    echo 'dsh-superagent: gitleaks stopped this push: remove the secret(s) it names from these commits and push again.' >&2
+    echo "A false positive belongs in the repository's .gitleaks.toml; never bypass the scan." >&2
+    exit 1
+  fi
+fi
+exec git "$@"`)
   // The optional GitHub account keeps its shims and git blocks only while it resolves.
   if (github) await shim('gh', run(github.cli))
   else await shim('gh', fail('gh is unavailable: this installation has no optional GitHub account.'))
