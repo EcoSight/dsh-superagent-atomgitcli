@@ -22,8 +22,9 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
 - Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
 - gitleaks (a current v8) on PATH — dsh-superagent scans every worker push with it; a missing or too-old binary is a setup problem
-- GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
-- A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
+- GitCode CLI (`gc`) 0.17.0 or later, including `auth git-credential`: the backbone GitCode account runs through it. Source CLI fields must point to `gc`, `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
+- A repository on gitcode.com, the repository dsh-superagent watches and works on. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
+- Optional: a second account and repository on github.com, with GitHub CLI (`gh`) 2.48 or later. GitHub Enterprise Server is not supported.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
 - For Feishu: `lark-cli` (tested with 1.0.90) and a Feishu or Lark app with a bot
 
@@ -145,17 +146,17 @@ Check dsh-superagent: run `scripts/dsh-superagent --profile superagent status` i
 
 Setup must succeed before polling or work starts. Overview lists missing requirements and links to their settings. A settings change runs setup again. If you fix something outside the application, such as CLI authentication, choose **Check again**.
 
-1. **Sources.** Set the GitCode repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gc-agent`. A new Issue, pull request or comment mentioning the account arrives on the next poll; adding a mention by editing an existing Issue body does not. Post a new comment instead. The default branch's pipeline is observed as well (`observeCi`, on by default): its failing jobs and recovery are received, and with the Policy's `ci` admission cell set to `inferred` and the `ci` rule enabled — one save in Settings — a pipeline failure becomes a Ticket the agent repairs itself. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
+1. **Sources.** Set the GitCode repository (`owner/name`) and agent CLI, for example `/home/me/.local/bin/gc-agent`. A new comment mentioning the account arrives on the next poll — the comment stream is GitCode's mention channel and is on by default; new Issue bodies and pull requests are received only with `observeIssues`/`observePulls` on, and a mention added by editing an existing body is never received, so post a comment instead. The default branch's pipeline is observed as well (`observeCi`, on by default): its failing jobs and recovery are received, and with the Policy's `ci` admission cell set to `inferred` and the `ci` rule enabled — one save in Settings — a pipeline failure becomes a Ticket the agent repairs itself. For Feishu, set the bot CLI, chats, each chat's receive-all or mentions-only mode, and whether to receive direct messages.
 2. **Policy.** The two example rules can be edited or removed. Under **On each Source**, add the GitCode accounts and Feishu users who may ask for work; until a list has someone, no request can become a Ticket. With Feishu, a chat can be chosen to sync the list from, at startup and on **Sync now**.
 3. **Execution.** The directory root and a prepare command. To give each Ticket a checkout of the repository:
 
    ```sh
-   git -C /home/me/src/widgets fetch --no-tags "https://github.com/$DSH_SUPERAGENT_GITHUB_REPOSITORY.git" "${DSH_SUPERAGENT_GITHUB_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
+   git -C /home/me/src/widgets fetch --no-tags "https://gitcode.com/$DSH_SUPERAGENT_GITCODE_REPOSITORY.git" "${DSH_SUPERAGENT_GITCODE_PR_HEAD:-HEAD}:refs/dsh-superagent/$DSH_SUPERAGENT_TICKET" &&
    git -C /home/me/src/widgets worktree add -b "agent/$DSH_SUPERAGENT_NAME" "$DSH_SUPERAGENT_DIR" "refs/dsh-superagent/$DSH_SUPERAGENT_TICKET"
    ```
 
    List personal CLIs, such as one signed in to your own account, as blocked commands.
-4. **Prompts.** Set the team sections: the GitHub disclosure line, review bots, the commit author and the auto-merge condition.
+4. **Prompts.** Set the team sections: Communication (for example which accounts count as review bots), Ticket scope, and Delivery requirements (the merge policy: a person merges every PR). Workers commit as the author Delivery requirements names, or as the agent account when it names none.
 
 ### Management API
 
@@ -188,7 +189,7 @@ Health entries are grouped by responsibility:
 | `evals` | Unavailable Evals from the last hour with no later judgement or dismissal |
 | `assessment`, `launch`, `delivery`, `relay`, `notice`, `reply` | Stored work described in [003 Execution](003-execution.md); delivery counts waiting work, while reply covers Channel messages |
 | `worker` | Executor Session event handling; appears after its first failure |
-| `github`, `feishu`, `history` | Source polling, events and history recovery |
+| `gitcode`, `github`, `feishu`, `history` | Source polling, events and history recovery |
 | `sync:<source id>` | Allowed-list synchronization |
 
 A refusal has a status and `error`, its English text:
@@ -200,8 +201,9 @@ A refusal has a status and `error`, its English text:
 
 The blocks:
 
-- `source:github`, `source:feishu`: `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default, which receive every new Issue, new pull request and comment in the repository and the default branch's CI; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
-- `policy`: `{"rules": […], "sources": {"github": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`. `bots` lists the bots whose messages may become inferred candidates. An `admission` row is keyed by chat id, `other` or `direct` for Feishu, and by `issues`, `pulls`, `comments` or `ci` for GitHub; an unset cell takes its default (see [002 Authorization](002-authorization.md)).
+- `source:gitcode`: `{"enabled": true, "config": {…}}`. GitCode's config has `repository` and `cli`, and the switches `observeComments` and `observeCi`, **on by default** (GitCode has no notifications, so the comment stream is the mention channel and the default branch's pipeline is watched), `observeIssues` and `observePulls`, off by default, plus `pollSeconds` (60 by default) and `failuresBeforeError` (3 by default).
+- `source:github`, `source:feishu` (optional accounts): `{"enabled": true, "config": {…}}`. GitHub's config has `repository` and `cli`, and the switches `observeIssues`, `observePulls`, `observeComments` and `observeCi`, off by default; Feishu's has `cli`, `chats` as `[{"chatId": "oc_…", "name": "…", "listen": "mentions"}]` (or `"all"`), `directMessages`, and `otherChats` as `"none"` or `"mentions"`.
+- `policy`: `{"rules": […], "sources": {"gitcode": {"allowed": [{"id": "<login>"}], "admission": {"ci": {"unlistedUnaddressed": "inferred"}}}, "github": {"allowed": [{"id": "<login>"}], "bots": [{"id": "dependabot[bot]"}]}, "feishu": {"allowed": [{"id": "ou_…", "name": "…"}], "syncChat": "oc_…", "admission": {"oc_…": {"unlistedAddressed": "explicit"}}}}}`. `bots` lists the bots whose messages may become inferred candidates. An `admission` row is keyed by chat id, `other` or `direct` for Feishu, and by `issues`, `pulls`, `comments` or `ci` for GitCode and GitHub; an unset cell takes its default (see [002 Authorization](002-authorization.md)).
 - `eval`: `mode`, `timeoutSeconds` and `model`.
 - `executor`: `model`, `maxWorkers`, `directory`, `prepare` and `blockedCommands`. The processing pause is a setting of its own, `paused`, which `POST executor/pause` sets.
 
@@ -209,8 +211,8 @@ Changing a repository or CLI runs the corresponding setup check first. A failed 
 
 ```sh
 api=http://127.0.0.1:3082/orchestrator/api
-rev=$(curl -s -H 'x-orchestrator-request: 1' $api/settings | jq '.sources[] | select(.id == "github") | .revision')
-curl -s -X PUT -H 'x-orchestrator-request: 1' -H 'content-type: application/json' $api/settings/source:github \
+rev=$(curl -s -H 'x-orchestrator-request: 1' $api/settings | jq '.sources[] | select(.id == "gitcode") | .revision')
+curl -s -X PUT -H 'x-orchestrator-request: 1' -H 'content-type: application/json' $api/settings/source:gitcode \
   -d "{\"value\": {\"enabled\": true, \"config\": {\"repository\": \"acme/widgets\", \"cli\": \"$HOME/.local/bin/gc-agent\"}}, \"revision\": $rev}"
 ```
 
@@ -218,18 +220,18 @@ curl -s -X PUT -H 'x-orchestrator-request: 1' -H 'content-type: application/json
 
 Setup uses the DeepSeek Harness subprocess service, as worker shells do. It removes environment variables whose names contain KEY, PASSWORD, SECRET or TOKEN.
 
-Setup verifies the GitHub repository and the agent's push access, writes the worker environment, and checks that git uses only the agent credentials for github.com. A Feishu setup failure disables only the Feishu Source.
+Setup verifies the GitCode repository and the agent's push access, writes the worker environment, and checks that git uses only the agent credentials for gitcode.com — and for github.com when the optional GitHub account is set. A Feishu setup failure disables only the Feishu Source.
 
 The process environment that setup writes:
 
-- **Command shims** in `<stateDir>/worker-bin`, first on `PATH`: `gh` runs the agent's CLI; `lark-cli` runs the bot's CLI; blocked commands fail. A shim removes its own directory from `PATH` before it runs its target.
-- **git configuration** in `<stateDir>/worker-gitconfig`: replaces the operator's global and system git configuration. It selects the agent CLI as the github.com credential helper, rewrites GitHub SSH addresses to HTTPS and defines Git LFS filters. Personal git settings such as an HTTP proxy do not apply. No commit identity is set here, git never prompts for credentials, and `GH_TOKEN` and `GITHUB_TOKEN` are removed. Every worker push runs a local secret scan (gitleaks) before it leaves the worker: the repository's own `.gitleaks.toml` governs findings, and a rejected push names the secret to remove.
+- **Command shims** in `<stateDir>/worker-bin`, first on `PATH`: `gc` runs the agent's GitCode CLI; `git` scans every push for secrets before running the real git (below); `gh` runs the optional GitHub account's CLI, or fails when none is set; `lark-cli` runs the bot's CLI; blocked commands fail. A shim removes its own directory from `PATH` before it runs its target.
+- **git configuration** in `<stateDir>/worker-gitconfig`: replaces the operator's global and system git configuration. It selects the agent CLI as the gitcode.com credential helper (through `auth git-credential`), rewrites GitCode SSH addresses to HTTPS and defines Git LFS filters; the optional GitHub account adds the same for github.com. Personal git settings such as an HTTP proxy do not apply. No commit identity is set here, git never prompts for credentials, and `GC_TOKEN`, `GITCODE_TOKEN`, `GH_TOKEN` and `GITHUB_TOKEN` are removed. Every worker push runs a local secret scan (gitleaks) before it leaves the worker: the repository's own `.gitleaks.toml` governs findings, and a rejected push names the secret to remove.
 
 A file in `worker-bin` or `worker-gitconfig` that dsh-superagent did not write stops setup. A Ticket directory inside a git repository whose own configuration adds credentials fails the Ticket.
 
 ## Try it
 
-From an allowed GitCode account, open an Issue or post a comment containing `@<agent login> <request>`. Within a polling interval (one minute by default), Overview should show a Ticket. The agent acknowledges the request, works in its own Session and directory, and delivers in the original conversation. For Feishu, mention the bot in a configured chat.
+From an allowed GitCode account, post a comment containing `@<agent login> <request>` on an issue or pull request (a new Issue body works only with `observeIssues` on). Within a polling interval (one minute by default), Overview should show a Ticket. The agent acknowledges the request, works in its own Session and directory, and delivers in the original conversation. For Feishu, mention the bot in a configured chat.
 
 ## Upgrade
 
@@ -253,15 +255,21 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | Symptom | Cause and fix |
 | --- | --- |
 | `The agent GitCode CLI is not set.` | Set the agent's CLI on the GitCode card |
+| `The agent GitCode CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
+| `The agent GitCode CLI does not work.` | Run the wrapper by hand as the operator's user to see its own message |
+| `The agent GitCode CLI did not report a GitCode account.` | Sign the wrapper in with `auth login` |
+| `The GitCode Source names no repository.` | Set the repository, `owner/name`, on the GitCode card |
+| `@… cannot read …` or `@… cannot push to …` (GitCode) | Give the agent account Developer access or above on the repository |
+| `The agent GitCode CLI did not return …` | Check that the wrapper points at the agent's CLI and is signed in; run `<wrapper> api repos/<owner>/<repo>` by hand |
+| `gitleaks is missing or too old on PATH` | Install a current v8 (`go install github.com/zricethezav/gitleaks/v8@latest`, or a package manager), then choose **Check again** |
 | A worker's push is rejected by the secret scan | Remove the secret the scan names; a false positive belongs in the repository's `.gitleaks.toml` |
 | A pipeline failure is received but never becomes a Ticket | Set the Policy's `ci` admission cell to inferred and enable the `ci` rule; the eval mode must be `auto` for inferred candidates |
 | CI is green again but the Ticket stays open | The Ticket ends with its pull request's merge (a person merges); the recovery only reports on the Ticket's Thread |
-| `The agent GitHub CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
-| `The agent GitHub CLI cannot read its account` | Sign the wrapper in with `auth login` |
-| `@… cannot read …` or `@… cannot push to …` | Give the agent account write access to the repository |
-| `The GitHub Source names no repository.` | Set the repository, `owner/name`, on the GitHub card |
+| Nothing happens after a mention | Check, in order: the author is on the Source's allowed list; the mention is in a comment — a mention added by editing an Issue's or pull request's body is not received on GitCode or GitHub; the Source is on; processing is not paused; the admission cell for that scope is not `ignore`; and the eval mode — the default `observe` records inferred candidates without working them, so proactive work needs Eval mode `auto` |
+| `The optional GitHub CLI does not work.` | Run the wrapper by hand as the operator's user to see its own message; check the path points at a `gh` 2.48+ |
+| `The optional GitHub CLI did not report a GitHub account.` | Sign the wrapper in with `auth login` |
 | A Ticket fails with `The prepare command failed: …` | The output names the cause, such as a wrong clone path; fix the command, then retry the Ticket |
-| `git does not read the github.com credential configuration dsh-superagent writes` | Install git 2.32 or later |
+| `git does not read the github.com credential configuration dsh-superagent writes` | Install git 2.32 or later; the check covers the gitcode.com helper the same way |
 | A Ticket fails with `The git configuration of the repository in … sets …` | Remove the named credential or `http.*.extraheader` settings from the clone's `.git/config` |
 | `… was not written by dsh-superagent` | Move the named file out of `<stateDir>/worker-bin` or `<stateDir>/worker-gitconfig`, or choose another `stateDir` |
 | `The bot lark-cli allows user identities` | Point the Feishu Source at a bot-only configuration, as in Feishu bot above |
@@ -275,4 +283,3 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | `dsh-superagent configuration has keys it does not use` (log) | Remove the named keys; the message says where each value lives now |
 | The log says the plugin is incompatible with the running dsh | Install a DeepSeek Harness version within the `engines.dsh` range |
 | The panel shows "Failed to load plugins" after a DeepSeek Harness upgrade | Restart the running instance |
-| Nothing happens after a mention | Check that the author is on the Source's allowed list, the Source is on, and processing is not paused. On GitHub, a mention added by editing an Issue's body is not received; mention the agent in a comment |
