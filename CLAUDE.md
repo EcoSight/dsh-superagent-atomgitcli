@@ -52,7 +52,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 流水线（P4）：run/job 走 `gc actions run list` / `gc actions job list`（`--json`、`--branch/--commit/--status` 过滤，`--commit` 是客户端过滤；新序在前）；状态枚举 `COMPLETED/RUNNING/FAILED/CANCELED/IGNORED/PAUSED/SUSPEND`（RUNNING/PAUSED/SUSPEND 视为进行中）；`gc api repos/<r>/commits/<branch>` 取 HEAD sha；**commit 网页 URL 是 `/commits/detail/<sha>`**（不是 `/commit/<sha>`）；完整 job 日志 `gc actions job log <run-id> <job-id> -R <repo>`。
 - gc 调用一律附加 `--no-interactive --no-update-check`；账号隔离用 `GC_CONFIG_DIR` wrapper 脚本（占位符方式，见第 4 条）。
 - 适配工作流：RFC 在 `rfc/`，实施计划在 `docs/superpowers/plans/`，执行 ledger 在 `.superpowers/sdd/<plan>/progress.md`。
-- 问题跟踪约定（2026-11-12 定）：过程中识别的问题一律提 issue，不许只留在会话/ledger 里蒸发——dsh 自身问题提本仓（EcoSight/dsh-superagent-atomgitcli）issue；gc CLI 的问题提 gitcode.com/atomgit-cli/cli 的 issue（用户裁定：gc 的交给 gc 项目自己修）。P2 终审 8 项 Minor + SETUP.md 残留共 9 张单已落档（本仓 #3–#11）。
+- 问题跟踪约定（2026-11-12 定，2026-11-13 补 PR 联动）：过程中识别的问题一律提 issue，不许只留在会话/ledger 里蒸发——dsh 自身问题提本仓（EcoSight/dsh-superagent-atomgitcli）issue；gc CLI 的问题提 gitcode.com/atomgit-cli/cli 的 issue（用户裁定：gc 的交给 gc 项目自己修）。**由 PR 交付的 issue，PR 描述必须带 `Closes #N`（合并到默认分支即自动关单）**；漏带时事后评论补联动并手动关闭。P2 终审 8 项 Minor + SETUP.md 残留共 9 张单已落档（本仓 #3–#11）；P4/P5 两轮终审的 deferred 项见 #15–#23。
 - CLI 侧欠账已全部交付关闭（2026-11-12，均 status/merged+verified）：#641（`auth git-credential`，P2/Task 11 前置，已实战验证）、#642（api 增强）、#643（GC_CONFIG_DIR 文档）、#644（讨论回复可读）、#645（PR review 状态）；交付评审的后续细化单 #646–#655 由 gc 仓流程自跟。
 
 ## 环境要求
