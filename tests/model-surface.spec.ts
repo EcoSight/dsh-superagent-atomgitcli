@@ -83,7 +83,7 @@ async function start() {
     [`${AGENT} api user`]: '{"login":"agent-bot","id":7}',
     [`${GC} api user`]: '{"login":"agent-bot","email":"agent-bot@example.invalid"}',
     [`${GC} api repos/acme/widgets`]: '{"full_name":"acme/widgets"}',
-    [`${GC} api repos/acme/widgets/collaborators`]: '[{"login":"agent-bot","access_level":50}]',
+    [`${GC} api repos/acme/widgets/collaborators?per_page=100&page=1`]: '[{"login":"agent-bot","access_level":50}]',
     [`${AGENT} api repos/acme/widgets --jq {name: .full_name, push: .permissions.push}`]: '{"name":"acme/widgets","push":true}\n',
     [`${BOT} auth status`]: JSON.stringify({ appId: 'cli_bot', brand: 'feishu', identities: { bot: { status: 'ready' } } }),
     [`${BOT} config strict-mode`]: 'strict-mode: bot (source: profile)',
