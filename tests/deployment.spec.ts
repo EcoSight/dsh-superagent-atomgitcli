@@ -14,12 +14,24 @@ const program = (file: string, body = ''): string => { writeFileSync(file, `#!/b
 /** Fake gh CLI signed in as `login` with configurable push access to acme/widgets (including its former name acme/gadgets). */
 const gh = (file: string, login: string, push = true): string => program(file, `case "$*" in\n  "api user") echo '{"login":"${login}","id":7}' ;;\n  "api repos/acme/"*" --jq {name: .full_name, push: .permissions.push}") echo '{"name":"acme/widgets","push":${push}}' ;;\n  *) exit 1 ;;\nesac`)
 /** Fake gc CLI signed in as `login`, with `level` collaborator access (50 = Owner, 30 = Developer) to acme/widgets (including its former name acme/gadgets). */
-const gc = (file: string, login: string, level = 50, listed = true): string => program(file, `case "$*" in
+const gc = (file: string, login: string, level = 50, listed = true, fillers = 0): string => {
+  // The collaborator roster the stub serves: v5 paginates 10 per page by default, so the bare call sees only the
+  // first 10 members — the paginated caller (per_page=100, short page ends) sees them all.
+  const members = [{ login: 'someone-else', access_level: 50 },
+    ...Array.from({ length: fillers }, (_, index) => ({ login: `filler-${index}`, access_level: 30 })),
+    ...(listed ? [{ login, access_level: level }] : [])]
+  const arms = (repo: string): string[] => {
+    const pages = Array.from({ length: Math.ceil(members.length / 100) }, (_, index) => JSON.stringify(members.slice(index * 100, (index + 1) * 100)))
+    return [...pages.map((body, index) => `  "api ${repo}/collaborators?per_page=100&page=${index + 1}") echo '${body}' ;;`),
+      `  "api ${repo}/collaborators") echo '${JSON.stringify(members.slice(0, 10))}' ;;`]
+  }
+  return program(file, `case "$*" in
   "api user") echo '{"login":"${login}","email":"agent-bot@example.invalid"}' ;;
   "api repos/acme/widgets"|"api repos/acme/gadgets") echo '{"full_name":"acme/widgets"}' ;;
-  "api repos/acme/widgets/collaborators"|"api repos/acme/gadgets/collaborators") echo '[{"login":"someone-else","access_level":50}${listed ? `,{"login":"${login}","access_level":${level}}` : ''}]' ;;
+${[...arms('repos/acme/widgets'), ...arms('repos/acme/gadgets')].join('\n')}
   *) exit 1 ;;
 esac`)
+}
 /** Fake lark-cli script body returning canned auth, strict-mode, and bot info responses. */
 const lark = (status: object, mode = 'bot', bot: object = { bot: { open_id: 'ou_bot', app_name: 'Widgets Bot' }, code: 0 }): string =>
   `case "$*" in\n  "auth status") echo '${JSON.stringify(status)}' ;;\n  "config strict-mode") echo 'strict-mode: ${mode} (source: profile)' ;;\n  "api GET /open-apis/bot/v3/info --as bot --format ndjson") echo '${JSON.stringify(bot)}' ;;\nesac`
@@ -97,6 +109,10 @@ esac`)
     // Developer (30) is exactly the boundary: it pushes.
     const developer = await resolveGitcodeDeployment(machine(), { repository, cli: gc(join(dir, 'bin', 'gc-developer'), 'Agent-Bot', 30) }, probe, path)
     expect(developer.gitcode.login).toBe('Agent-Bot')
+    // A collaborator beyond the first page (v5 serves 10 per page by default) still resolves: the table is read
+    // to its short page (#35) — a 107-member roster puts Agent-Bot on page 2.
+    const paged = await resolveGitcodeDeployment(machine(), { repository, cli: gc(join(dir, 'bin', 'gc-many'), 'Agent-Bot', 30, true, 105) }, probe, path)
+    expect(paged.gitcode.login).toBe('Agent-Bot')
     // The repository object is unreadable, or the CLI answers garbage.
     const unreadable = program(join(dir, 'bin', 'gc-404'), `case "$*" in
   "api user") echo '{"login":"Agent-Bot","email":"agent-bot@example.invalid"}' ;;
