@@ -180,6 +180,8 @@ Cookbook 原话：新 Source *"does not automatically receive a built-in skill, 
 
 ## 4. 长期方案：Phase B（多平台抽象）
 
+> **2026-11-16 拍板（D13）：放弃 Phase B，§4.1–§4.4 保留为历史设计记录。** 依据与后果见附录 A D13 及「Phase B 拍板」状态小节；上游回填策略（§4.4）随之作废。需要第二平台时按 cookbook §11 加 Source kind 即可，不以 adapter 层为前置。
+
 ### 4.1 动机与时机
 
 - 回填上游需要"不破坏 GitHub 路径"的改动形态，即平台必须可并列；
@@ -294,6 +296,10 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 真实演练（issue #1 工单，密钥由 worker 自生成、值不经操作者上下文）：worker 写入 `token=ghp_<openssl rand>` 提交 → **push 被本地拦截**（github-pat 规则，exit 1）→ 按拒绝指引自愈（amend 脱敏为 `ghp_<redacted>`）→ 重推 `no leaks found` → **PR #4**（分支流水线 COMPLETED 自证）。四层纵深（凭据隔离 → 本地拦截 → CI 侧 → 人审）的第二层自此实证。
 
+### Phase B 拍板（2026-11-16，D13——放弃多平台抽象）
+
+交互确认按推荐执行：**放弃 §4 的 Phase B 与上游回填策略（§4.4），单平台深耕**。直接诱因：P2 执行层换底后 `Commands.api`/`pages` 限定 gitcode canonical 仓库名，回填所需的「不破坏 GitHub 路径」的并列形态已不存在；P4 四门 CI 准入与 P5 推送扫描是主干专属语义，不是 adapter 三件套（skill/资源页/PR 绑定）能覆盖的差异面。长期依据：Gitee 复用论断无部署计划支撑；§4.3 的「gitcode-\* 机械重组为 adapter」在 admission `ci` 行、branchCi 状态机、push-scan shim 长成后不再成立。弃 B 后本 fork 的形态 = 单平台（gitcode 主干 + github/feishu 可选账号）；第二平台需求出现时按 docs/008 cookbook §11 新增 Source kind，不以先建 adapter 层为前置。D1/D8 随之修订（见附录 A）。
+
 ### 测试仓切换（2026-11-12，D12 修订——P4 前置就绪）
 
 新测试仓 **`atomgit-cli/dsh-superagent-test`**（私有，AtomGit-CLI 组织）替代 `infra-test/gctest1` 成为部署仓——gctest1 无流水线，P4 需要可观测 CI。当次切换实测记录：
@@ -320,15 +326,16 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 | # | 决策 | 理由 |
 | --- | --- | --- |
-| D1 | 换底不删码（github-watch disabled 保留） | 切回/回上游成本最低；bundle 已有 disabled 机制 |
+| D1 | 换底不删码（github-watch disabled 保留） | ~~切回/回上游成本最低~~ **2026-11-16 修订：已过时（#7）。** disabled 的价值是 GitHub 可选账号（P2），不是回底开关：`Commands.api`/`pages` 已限定到 gitcode canonical 仓库名，重新启用 github-watch 得不到能跑的 GitHub 智能体。切回 GitHub 主干 = revert P2→P5 合并序列（执行层换底 + CI 触发 + 推送扫描 + 清理系列），成本随每次合入递增；恢复「廉价切回」需按平台分离仓库字段并重建 github 消费路径——该需求不存在（见 D13） |
 | D2 | CLI 只补 T1（T2 经核实已具备），其余缺口在 Source 侧绕过 | 避免无需求证据的投机开发；高层命令更抗 schema 漂移 |
 | D3 | observeComments 默认 on | 弥补通知流缺失；准入表本就是领域内的过滤层 |
 | D4 | 删除 auto-merge 提示词段 | gc 无 `--auto`；SETUP 默认即人工合并 |
 | D5 | `PR_HEAD` 环境变量保留，值改为 `refs/merge-requests/<n>/head` | 实测存在该 ref（GitLab 形态，另有 `/merge`）；`gc pr checkout` 作为 skill 中的便捷替代（2026-11-11 实测修正，原判断"无 pull ref 故删除"有误） |
 | D6 | CI 延后 P4 且可选 | 主链路价值先兑现；流水线 API 形态未知 |
 | D7 | RFC 以中文撰写 | 讨论者为主要受众；代码标识符保留英文 |
-| D8 | Phase A 只面向公共 `gitcode.com`；worker gitconfig/凭据接线的 host 不写字面量，取自 Source 配置（默认 `gitcode.com`） | 私有化实例属 B 阶段 adapter 的 host 字段；预留成本近零（评审新增） |
+| D8 | Phase A 只面向公共 `gitcode.com`；worker gitconfig/凭据接线的 host ~~不写字面量，取自 Source 配置（默认 `gitcode.com`）~~ **2026-11-16 修订：gitcode.com 字面量即主干域，允许出现在 worker 环境（凭据行、insteadOf、推送扫描 shim）；「取自配置」的预留当时并未实现（#8）** | 私有化实例随 Phase B 一并放弃（D13）；原规则收窄为「非主干平台域名不写字面量」——github.com 行仅经可选账号接线写入，现状已满足；单主干下字面量与配置化等价，配置化反引入「配错域 = 静默错平台」的新失败面 |
 | D9 | T1/T2 在 atomgit-cli/cli 仓实现并独立交付，作为 P2 的外部前置跟踪；本 RFC 只定义其验收契约 | 两个代码库各自演进；P2 排期以交付为准（评审新增） |
 | D10 | reviewer 署名段砍除（OQ3 交互确认） | GitCode 无 noreply 邮箱；伪适地址有碰撞风险；PR 描述口头致谢保留社交价值，平台支持后可逆恢复 |
 | D11 | P4 紧接 P2（OQ8 交互确认） | `gc actions run list` 已验证可用，CI 触发不依赖 CLI 交付 |
 | D12 | P2 部署仓沿用 infra-test/gctest1（交互确认）；**2026-11-12 修订：切至 `atomgit-cli/dsh-superagent-test` 私有仓** | 原仓无流水线，P4 需要可观测 CI；新仓带受控失败夹具与 ecosight 直接协作授权（见「测试仓切换」小节） |
+| D13 | 放弃 Phase B 多平台抽象，单平台深耕（2026-11-16，交互批准「按推荐执行」） | 上游回填窗口已随 P2–P5 关闭；Gitee 复用无需求证据；A→B「机械重组」前提失效；现状零维护成本，第二平台出现时按 cookbook §11 加 kind 即可（见「Phase B 拍板」小节） |
