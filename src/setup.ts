@@ -13,6 +13,7 @@ export const SETUP_PROBLEMS = {
   feishuNoBot: ['feishu', 'The Feishu bot API did not return the bot\'s open_id.'],
   gitcodeCliFailed: ['gitcode', 'The agent GitCode CLI does not work.'],
   gitcodeNoAccount: ['gitcode', 'The agent GitCode CLI did not report a GitCode account.'],
+  gitcodeNoEmail: ['gitcode', 'The account @{account} reported no usable email; dsh-superagent needs the account\'s own email to build the commit identity.'],
   gitcodeRepositoryUnreadable: ['gitcode', '@{account} cannot read {repository}.'],
   gitcodeRepositoryUnreported: ['gitcode', 'The agent GitCode CLI did not return {repository}.'],
   gitcodeRepositoryUnset: ['gitcode', 'The GitCode Source names no repository.'],
