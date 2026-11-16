@@ -258,6 +258,7 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | `The agent GitCode CLI was not found.` | Set the wrapper's absolute path, or a command name on `PATH` |
 | `The agent GitCode CLI does not work.` | Run the wrapper by hand as the operator's user to see its own message |
 | `The agent GitCode CLI did not report a GitCode account.` | Sign the wrapper in with `auth login` |
+| `The account @… reported no usable email` | Set or fix the account's email in its GitCode profile, then choose **Check again** |
 | `The GitCode Source names no repository.` | Set the repository, `owner/name`, on the GitCode card |
 | `@… cannot read …` or `@… cannot push to …` (GitCode) | Give the agent account Developer access or above on the repository |
 | `The agent GitCode CLI did not return …` | Check that the wrapper points at the agent's CLI and is signed in; run `<wrapper> api repos/<owner>/<repo>` by hand |
