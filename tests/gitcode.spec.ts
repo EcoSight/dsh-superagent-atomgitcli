@@ -268,6 +268,28 @@ describe('gitcode repository streams', () => {
     expect(trigger.meta).not.toHaveProperty('line')
     h.store.close()
   })
+  it('counts own-account messages in the health detail for 24 hours, answering "why no response"', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stamp = future()
+    gc(h, { issues: [], pulls: [pullItem(stamp)], 'issues/comments': [commentItem(stamp, 'Agent-Bot')],
+      'pulls/15/comments': [{ id: 204, body: '@agent-bot review this', user: { login: 'agent-bot' }, created_at: stamp, updated_at: stamp }] })
+    await pollRound(h.ctx)
+    expect(h.health[SOURCE]?.detail).toContain('2 own-account messages skipped in 24h')
+    // The count outlives the round that skipped them: a quiet round still reports it.
+    gc(h, { issues: [], pulls: [], 'issues/comments': [], 'pulls/15/comments': [] })
+    await pollRound(h.ctx)
+    expect(h.health[SOURCE]?.detail).toContain('2 own-account messages skipped in 24h')
+    h.store.close()
+  })
+  it('starts a fresh own-account count each day', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    h.ctx.state.set(KV.gitcode.ownSkips, { date: '2000-01-01', count: 99 })
+    const stamp = future()
+    gc(h, { issues: [], pulls: [], 'issues/comments': [commentItem(stamp, 'Agent-Bot')], 'pulls/15/comments': [] })
+    await pollRound(h.ctx)
+    expect(h.health[SOURCE]?.detail).toContain('1 own-account messages skipped in 24h')
+    h.store.close()
+  })
   it('sends a timezone-aware, URL-encoded since filter on every stream query', async () => {
     const h = host()
     const reads = gc(h, { issues: [], pulls: [], 'issues/comments': [] })
