@@ -137,12 +137,16 @@ interface Round { started: string; signal?: AbortSignal; failures: string[]; tal
 const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 }, pulls: new Map() })
 
 const today = (): string => new Date().toISOString().slice(0, 10)
-/** Counts one own-account message skipped today: the health detail surfaces it, so an operator can answer "why no
- * response" for a mention posted from the agent's own account instead of digging through the platform (#37). */
-function countOwnSkip(ctx: SourceContext): void {
+/** Counts one own-account message skipped today — by its item id, so a conversation the rounds re-read counts once
+ * (#45) — surfacing it in the health detail, so an operator can answer "why no response" for a mention posted from
+ * the agent's own account instead of digging through the platform (#37). */
+function countOwnSkip(ctx: SourceContext, id: unknown): void {
   const day = today()
   const stored = ctx.state.get(KV.gitcode.ownSkips)
-  ctx.state.set(KV.gitcode.ownSkips, { date: day, count: stored?.date === day ? stored.count + 1 : 1 })
+  const seen = stored?.date === day ? stored.seen ?? [] : []
+  const name = String(id ?? '')
+  if (name && seen.includes(name)) return
+  ctx.state.set(KV.gitcode.ownSkips, { date: day, count: seen.length ? stored!.count + 1 : 1, seen: [...seen.slice(-199), name] })
 }
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || ctx.config(SOURCE) === undefined
 
@@ -207,7 +211,7 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
     const at = String(item.updated_at ?? item.created_at ?? '')
     if (!(Date.parse(at) >= Math.max(Date.parse(started[stream]!), horizon))) continue
     // The agent's own messages produce no Triggers; logins resolve case-insensitively, so compare that way.
-    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
+    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx, item.id); continue }
     const trigger = translate(stream, item, agent, round)
     if (trigger) await ctx.receive(trigger)
   }
@@ -239,7 +243,7 @@ async function readPullConversations(ctx: SourceContext, round: Round, since: st
       if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
       const at = String(item.updated_at ?? item.created_at ?? '')
       if (!(Date.parse(at) >= Math.max(Date.parse(started), horizon))) continue
-      if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
+      if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx, item.id); continue }
       const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
       const trigger = comment ? commentTrigger(comment, { kind: 'pull', number }, agent) : undefined
       if (trigger?.text) await ctx.receive(trigger)
@@ -307,7 +311,7 @@ async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Pro
   for (const item of items) {
     if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
     if (!(Date.parse(String(item.updated_at ?? item.created_at ?? '')) >= Date.parse(since))) continue
-    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
+    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx, item.id); continue }
     const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
     const trigger = comment ? commentTrigger(comment, { kind, number }, agent) : undefined
     if (trigger?.text) await ctx.receive(trigger)

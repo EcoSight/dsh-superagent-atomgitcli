@@ -281,6 +281,20 @@ describe('gitcode repository streams', () => {
     expect(h.health[SOURCE]?.detail).toContain('2 own-account messages skipped in 24h')
     h.store.close()
   })
+  it('counts a re-read own-account message once, not once per round', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stamp = future()
+    const routes = { issues: [], pulls: [pullItem(stamp)], 'issues/comments': [],
+      'pulls/15/comments': [{ id: 205, body: 'done', user: { login: 'agent-bot' }, created_at: stamp, updated_at: stamp }] }
+    gc(h, routes)
+    await pollRound(h.ctx)
+    expect(h.health[SOURCE]?.detail).toContain('1 own-account messages skipped in 24h')
+    // The pull stays active and its conversation is re-read: the same message must not count twice.
+    gc(h, routes)
+    await pollRound(h.ctx)
+    expect(h.health[SOURCE]?.detail).toContain('1 own-account messages skipped in 24h')
+    h.store.close()
+  })
   it('starts a fresh own-account count each day', async () => {
     const h = host({ observeIssues: false, observePulls: false, observeComments: true })
     h.ctx.state.set(KV.gitcode.ownSkips, { date: '2000-01-01', count: 99 })

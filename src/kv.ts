@@ -61,6 +61,6 @@ export const KV = {
     /** Default-branch CI: `failures` is the observed failing job names (a switch-off clears it, a rename re-baselines), `revision` numbers trigger ids and is never reset, `runs` caches each workflow's latest observed run so unchanged runs cost no job reads. */
     branchCi: record<{ branch?: string; failures?: string[]; revision: number;
       runs?: Record<string, { id: string; jobs: { name: string; id: string }[] }> }>('gitcode-branch-ci'),
-    /** Own-account messages skipped today: the count the Source's health detail surfaces, so an operator can answer "why no response" for a mention posted from the agent's own account (#37). */
-    ownSkips: record<{ date: string; count: number }>('gitcode-own-skips') },
+    /** Own-account messages skipped today: the count the Source's health detail surfaces, so an operator can answer "why no response" for a mention posted from the agent's own account (#37). `seen` holds the newest item ids so a conversation the rounds re-read counts once (#45). */
+    ownSkips: record<{ date: string; count: number; seen?: string[] }>('gitcode-own-skips') },
 }
