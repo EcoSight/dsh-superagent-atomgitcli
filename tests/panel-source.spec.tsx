@@ -289,7 +289,7 @@ it('reads the settings again as soon as dsh-superagent answers after a save rest
 })
 
 it('shows a failed GitCode account check as a problem of the GitCode Source only', async () => {
-  server.setup = { ...server.setup, gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }), accounts: { ...server.setup.accounts!, gitcode: { login: 'agent-bot', repository: 'acme/widgets' }, github: null } }
+  server.setup = { ...server.setup, problem: problemOf('gitcodeCliFailed', { output: 'exit 1' }), accounts: { ...server.setup.accounts!, gitcode: { login: 'agent-bot', repository: 'acme/widgets' }, github: null } }
   await mount()
   expect(text()).toContain('GitCode 账号检查未通过，GitCode 来源暂停')
   expect(text()).not.toContain('GitCode 来源异常')
