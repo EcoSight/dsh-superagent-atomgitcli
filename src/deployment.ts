@@ -168,10 +168,19 @@ export async function resolveGitcodeDeployment(machine: Machine, config: unknown
   }))
   if (!canonical) throw new SetupError('gitcodeRepositoryUnreported', { repository: remote })
   const repository = canonical.full_name
-  const collaborators = parsed(Collaborators, await probe([cli, 'api', `repos/${repository}/collaborators`]).catch((error: unknown) => {
-    throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository, output: reason(error) })
-  }))
-  const access = collaborators?.find(member => sameName(member.login, user.login))
+  // The collaborators table paginates (v5 serves 10 per page by default); read every page until a short one, so a
+  // member beyond the first page is not misreported as no push access (#35). A page that fails to parse reports the
+  // repository unreadable (#3) — an unreadable answer never becomes "no push permission".
+  const members: z.infer<typeof Collaborators> = []
+  for (let page = 1;; page++) {
+    const batch = parsed(Collaborators, await probe([cli, 'api', `repos/${repository}/collaborators?per_page=100&page=${page}`]).catch((error: unknown) => {
+      throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository, output: reason(error) })
+    }))
+    if (!batch) throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository })
+    members.push(...batch)
+    if (batch.length < 100) break
+  }
+  const access = members.find(member => sameName(member.login, user.login))
   if (!access || access.access_level < 30) throw new SetupError('gitcodeRepositoryReadOnly', { account: user.login, repository })
   return { ...machine, repository, gitcode: { cli, login: user.login, repository, email: identified.email } }
 }
