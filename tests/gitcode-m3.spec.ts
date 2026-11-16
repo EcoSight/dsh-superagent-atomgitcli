@@ -1,12 +1,29 @@
 /** GitCode M3 at mock level: a default-branch CI failure becomes an inferred ticket, its recovery reaches the open ticket, and the subscribed CI thread polls clean. */
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, type Mock } from 'vitest'
 import { branchCiTrigger, gitcodeCommit } from '../src/sources/gitcode-trigger.ts'
 import { gitcodeKind, pollRound } from '../src/sources/gitcode.ts'
+import { key } from '../src/core/index.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 import { Commands } from '../src/infra/commands.ts'
 
 let h: Host | undefined
 afterEach(async () => { await h?.stop(); h = undefined })
+
+/** A commands mock that serves the acme/widgets repository on `main` at `sha`, the CI run list `listed`, and the job list `jobs`. */
+const ciMock = (sha: string, listed: unknown[], jobs: unknown[]): Mock => vi.spyOn(Commands.prototype, 'run')
+  .mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'main' })
+      if (path.endsWith('/commits/main')) return JSON.stringify({ sha })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return JSON.stringify(listed)
+    if (args[0] === 'actions' && args[1] === 'job') return JSON.stringify(jobs)
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+const runAt = (workflow: string, name: string, status: string, head: string, id: string, number: number) =>
+  ({ workflow_run_id: id, workflow_id: workflow, workflow_name: name, status, event: 'push', head_branch: 'main', head_sha: head, run_number: number })
 
 it('takes a GitCode CI failure to an inferred ticket, its recovery to the open ticket, and the CI thread polls clean', async () => {
   h = await startRuntime()
@@ -45,4 +62,94 @@ it('takes a GitCode CI failure to an inferred ticket, its recovery to the open t
         : '[]')
   await pollRound(h.runtime.context(gitcodeKind))
   expect(h.runtime.store.threads.get('gitcode:ci:main')?.meta).not.toHaveProperty('pollError')
+})
+
+it('picks the recovery run from the runs at the branch head, never from an unfiltered list entry', async () => {
+  h = await startRuntime()
+  const sha = '7584257be844d9416cf69330fd4ba5dc9de76960'
+  const other = '1111111111111111111111111111111111111111'
+  const jobs = [{ id: 'j1', name: 'Check', status: 'FAILED' }]
+  const mock = ciMock(sha, [runAt('w1', 'CI', 'COMPLETED', sha, 'r1', 3)], jobs)
+  await pollRound(h.runtime.context(gitcodeKind)) // Baseline: green, no trigger.
+  mock.mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'main' })
+      if (path.endsWith('/commits/main')) return JSON.stringify({ sha })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return JSON.stringify([runAt('w1', 'CI', 'FAILED', sha, 'r2', 4)])
+    if (args[0] === 'actions' && args[1] === 'job') return JSON.stringify(jobs)
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+  await pollRound(h.runtime.context(gitcodeKind)) // Failure: a trigger at revision 1.
+  expect(h.runtime.store.triggers.get(key('gitcode-ci', 'branch:main', '1'))?.meta).toMatchObject({ runId: 'r2' })
+  // Recovery: the run list's first entry is at another commit; the trigger's run comes from the head-filtered newest.
+  mock.mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'main' })
+      if (path.endsWith('/commits/main')) return JSON.stringify({ sha })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return JSON.stringify([runAt('w2', 'Other', 'COMPLETED', other, 'r9', 9), runAt('w1', 'CI', 'COMPLETED', sha, 'r3', 5)])
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+  await pollRound(h.runtime.context(gitcodeKind))
+  expect(h.runtime.store.triggers.get(key('gitcode-ci', 'branch:main', '2'))?.meta).toMatchObject({ ci: true, branch: 'main', runId: 'r3', runNumber: '5' })
+})
+
+it('omits the recovery run metadata when no run at all sits at the branch head', async () => {
+  h = await startRuntime()
+  const sha = '7584257be844d9416cf69330fd4ba5dc9de76960'
+  const other = '1111111111111111111111111111111111111111'
+  const jobs = [{ id: 'j1', name: 'Check', status: 'FAILED' }]
+  const mock = ciMock(sha, [runAt('w1', 'CI', 'COMPLETED', sha, 'r1', 3)], jobs)
+  await pollRound(h.runtime.context(gitcodeKind)) // Baseline: green.
+  mock.mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'main' })
+      if (path.endsWith('/commits/main')) return JSON.stringify({ sha })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return JSON.stringify([runAt('w1', 'CI', 'FAILED', sha, 'r2', 4)])
+    if (args[0] === 'actions' && args[1] === 'job') return JSON.stringify(jobs)
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+  await pollRound(h.runtime.context(gitcodeKind)) // Failure at revision 1.
+  // Recovery with only a run at another commit: no run at the head, so no run metadata at all.
+  mock.mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'main' })
+      if (path.endsWith('/commits/main')) return JSON.stringify({ sha })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return JSON.stringify([runAt('w2', 'Other', 'COMPLETED', other, 'r9', 9)])
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+  await pollRound(h.runtime.context(gitcodeKind))
+  const recovery = h.runtime.store.triggers.get(key('gitcode-ci', 'branch:main', '2'))
+  expect(recovery?.meta).toMatchObject({ ci: true, branch: 'main' })
+  expect(recovery?.meta).not.toHaveProperty('runId')
+  expect(recovery?.meta).not.toHaveProperty('runNumber')
+})
+
+it('encodes a slash default branch into the commit path, the form the v5 endpoint resolves', async () => {
+  h = await startRuntime()
+  const calls: string[] = []
+  vi.spyOn(Commands.prototype, 'run').mockImplementation(async (_program: string, args: string[]) => {
+    if (args[0] === 'api') {
+      const path = String(args[1])
+      calls.push(path)
+      if (path === 'repos/acme/widgets') return JSON.stringify({ full_name: 'acme/widgets', default_branch: 'release/1.0' })
+      if (path.endsWith('/commits/release%2F1.0')) return JSON.stringify({ sha: '7584257be844d9416cf69330fd4ba5dc9de76960' })
+      return '[]'
+    }
+    if (args[0] === 'actions' && args[1] === 'run') return '[]'
+    throw new Error(`unexpected command ${args[0] ?? ''}`)
+  })
+  await pollRound(h.runtime.context(gitcodeKind))
+  expect(calls).toContain('repos/acme/widgets/commits/release%2F1.0')
 })

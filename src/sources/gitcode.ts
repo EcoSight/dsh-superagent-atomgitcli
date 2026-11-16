@@ -331,7 +331,11 @@ async function pollBranchCi(ctx: SourceContext, round: Round): Promise<void> {
       return jobs.length ? [{ workflow: item.workflow_name ?? workflow, runNumber: item.run_number, runId: item.workflow_run_id, jobs }] : []
     })
     const first = failing[0]
-    const run = first ? { number: first.runNumber, id: first.runId } : { number: listed[0]?.run_number ?? 0, id: listed[0]?.workflow_run_id ?? '' }
+    // The fallback run is the newest at the branch head — the same head-filtered set the failure set comes from —
+    // never an unfiltered list entry; with no run at the head, the trigger carries no run metadata at all.
+    const fallback = newest.values().next().value
+    const run = first ? { number: first.runNumber, id: first.runId }
+      : fallback ? { number: fallback.run_number, id: fallback.workflow_run_id } : undefined
     await ctx.receive(branchCiTrigger(branch, head, revision, run,
       ciSummary(repository, branch, head, failing, known), gitcodeCommit(repository, head)))
     ctx.threads.describe(`${SOURCE}:ci:${branch}`, { label: `CI on ${branch}`, facts: { ci: { value: now.length ? `${now.length} failing` : 'green' } } })

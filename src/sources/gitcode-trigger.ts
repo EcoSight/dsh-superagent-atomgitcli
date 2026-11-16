@@ -126,12 +126,13 @@ export const gitcodeCommit = (repository: string, sha: string): string => `https
  * Builds a trigger for a default-branch CI transition; default-branch CI has no sender to reply to, so it has no
  * `channel`, and its Thread (`ci:<branch>`) has no Issue or pull to read — the Trigger text is the message.
  */
-export function branchCiTrigger(branch: string, sha: string, revision: number, run: { number: number; id: string },
+export function branchCiTrigger(branch: string, sha: string, revision: number, run: { number: number; id: string } | undefined,
   summary: string, url: string): Trigger {
   return { id: key('gitcode-ci', `branch:${branch}`, String(revision)), source: SOURCE,
     threads: [{ source: SOURCE, id: `ci:${branch}` }], actor: { source: SOURCE, id: '' }, human: false,
     at: new Date().toISOString(), text: summary, url,
-    meta: { ci: true, branch, sha, revision, runNumber: String(run.number), runId: run.id } }
+    // Without a run at the branch head the run fields are omitted rather than dead ids a consumer would render.
+    meta: { ci: true, branch, sha, revision, ...run ? { runNumber: String(run.number), runId: run.id } : {} } }
 }
 
 /**
@@ -141,7 +142,7 @@ export function branchCiTrigger(branch: string, sha: string, revision: number, r
 export function ciSummary(repository: string, branch: string, sha: string, failing: CiFailure[], previous: string[]): string {
   const at = sha.slice(0, 7)
   const lines = failing.length
-    ? [`Default-branch CI on ${branch} failed at ${at} (${failing.flatMap(item => item.jobs.map(job => job.name)).length} failing jobs).`,
+    ? [`Default-branch CI on ${branch} failed at ${at} (${new Set(failing.flatMap(item => item.jobs.map(job => job.name))).size} failing jobs).`,
       ...failing.map(item => `- ${item.workflow} run #${item.runNumber}: ${item.jobs.map(job => job.name).join(', ')} failed`)]
     : [`Default-branch CI on ${branch} recovered at ${at}${previous.length ? ` (previously failing: ${previous.join(', ')})` : ''}.`]
   for (const item of failing) {
