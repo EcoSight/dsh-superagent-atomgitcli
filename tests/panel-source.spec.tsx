@@ -16,13 +16,13 @@ it('shows each Source\'s state on the Source status and opens its settings from 
   expect(text()).toContain(zh['sourceState.error'])
   expect(text()).toContain('socket closed')
   expect(all('.dt-card')).toHaveLength(0)
-  server.setup = { ...server.setup, problem: problemOf('agentCliUnset') }
+  server.setup = { ...server.setup, problem: problemOf('githubCliFailed') }
   await remount()
   await click(zh['tab.source'])
   await click(zh.sourceOpenSettings)
   expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['term.source'])
-  expect(all('.dt-card')[1]!.textContent).toContain('部署检查未通过：没有设置智能体的 GitHub CLI。')
+  expect(all('.dt-card')[1]!.textContent).toContain('部署检查未通过：可选的 GitHub CLI 不可用。')
 })
 
 it('folds more than six chats into a line of their names', async () => {
@@ -124,13 +124,13 @@ it('shows the account each CLI signs in as, and keeps a saved CLI on screen whil
 })
 
 it('points a setup problem at the settings that fix it', async () => {
-  server.setup = { ...server.setup, problem: problemOf('agentCliUnset'), accounts: null }
+  server.setup = { ...server.setup, problem: problemOf('githubCliFailed'), accounts: null }
   // jsdom has no scrolling; mock scrollIntoView to record which card the link brings into view.
   const scroll = vi.fn()
   Element.prototype.scrollIntoView = scroll
   await mount()
   expect(text()).toContain(zh.problemSetup)
-  expect(text()).toContain(zh['setup.agentCliUnset'])
+  expect(text()).toContain(zh['setup.githubCliFailed'])
   // Nothing runs while setup waits, so the Executor says so instead of counting.
   expect(text()).toContain(zh.executorWaitingSetup)
   expect(all('.dt-stat').map(stat => stat.textContent)).not.toContain('执行中2 / 3')
@@ -138,11 +138,11 @@ it('points a setup problem at the settings that fix it', async () => {
   await click(find(zh.problemSetup, 'button, a, [role="button"]'))
   expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['term.source'])
-  expect(all('.dt-card')[1]!.textContent).toContain('部署检查未通过：没有设置智能体的 GitHub CLI。')
+  expect(all('.dt-card')[1]!.textContent).toContain('部署检查未通过：可选的 GitHub CLI 不可用。')
   expect(scroll.mock.contexts).toContain(all('.dt-card')[1])
   delete (Element.prototype as Partial<Element>).scrollIntoView
   await click(find(zh['settingsGroup.deployment'], '.dt-settings-link'))
-  expect(text()).toContain('部署检查未通过：没有设置智能体的 GitHub CLI。')
+  expect(text()).toContain('部署检查未通过：可选的 GitHub CLI 不可用。')
   // After a fix outside dsh-superagent, a check runs setup again.
   await click(zh.setupCheck)
   expect(server.requests.filter(request => request.path === 'setup/check')).toEqual([{ path: 'setup/check', method: 'POST' }])
@@ -186,14 +186,14 @@ it('leaves Feishu out of a GitHub-only deployment', async () => {
 })
 
 it('shows the Sources waiting for the deployment check, and the problem on the Source that fixes it, with its link', async () => {
-  server.setup = { ...server.setup, problem: problemOf('repositoryUnset'), accounts: null }
+  server.setup = { ...server.setup, problem: problemOf('githubCliFailed'), accounts: null }
   await mount()
   await click(zh['tab.source'])
   const rows = all('.dt-form > .dt-list > .dt-row')
   // The GitHub Source is where the problem is fixed, so it shows the error; Feishu waits.
   expect(rows.map(row => row.querySelector('.dt-status-text')?.textContent)).toEqual(['等待部署检查', '出错', '等待部署检查'])
   expect(text()).not.toContain('Waiting for setup')
-  expect(rows[1]!.textContent).toContain('部署检查未通过：GitHub 来源没有设置监听的仓库。')
+  expect(rows[1]!.textContent).toContain('部署检查未通过：可选的 GitHub CLI 不可用。')
   await click(find(zh.sourceOpenSettings, '.dt-row button'))
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['term.source'])
 })
@@ -226,13 +226,13 @@ it('shows a setup problem on its Source card within one read of the settings, wh
   at({ page: 'settings', query: { group: 'source' } })
   await mount()
   const card = () => document.getElementById('dt-source-github')!
-  expect(card().textContent).not.toContain(zh['setup.agentCliUnset'])
-  server.setup = { ...server.setup, problem: problemOf('agentCliUnset') }
+  expect(card().textContent).not.toContain(zh['setup.githubCliFailed'])
+  server.setup = { ...server.setup, problem: problemOf('githubCliFailed') }
   // The settings are read every five seconds, as the state is; the Source settings do not read the Source status.
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) }); await settle()
   expect(server.requests.filter(request => request.path === 'settings')).toHaveLength(2)
   expect(server.requests.some(request => request.path === 'sources')).toBe(false)
-  expect(card().textContent).toContain(zh['setup.agentCliUnset'])
+  expect(card().textContent).toContain(zh['setup.githubCliFailed'])
 })
 
 it('lists the messages a Source did not send in the last day under it, newest first, with why and where they belong', async () => {
