@@ -252,6 +252,22 @@ describe('gitcode repository streams', () => {
     expect(reads.some(read => read.includes('pulls/15/comments'))).toBe(false)
     h.store.close()
   })
+  it('receives an inline comment from the diff view, whose diff_position is an object', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stamp = future()
+    gc(h, { issues: [], pulls: [pullItem(stamp)], 'issues/comments': [],
+      'pulls/15/comments': [{ id: 203, body: '@agent-bot review this', user: { login: 'alice' }, created_at: stamp, updated_at: stamp,
+        comment_type: 'diff_comment', resolved: false, discussion_id: 'd9',
+        diff_position: { start_new_line: 507, end_new_line: 507, position_type: 'text' } }] })
+    await pollRound(h.ctx)
+    expect(h.receive).toHaveBeenCalledTimes(1)
+    const trigger = h.receive.mock.calls[0]![0] as Trigger
+    // The diff-view form carries no diff_file: the body is the whole text, and no path/line metadata is invented.
+    expect(trigger.text).toBe('@agent-bot review this')
+    expect(trigger.meta).not.toHaveProperty('path')
+    expect(trigger.meta).not.toHaveProperty('line')
+    h.store.close()
+  })
   it('sends a timezone-aware, URL-encoded since filter on every stream query', async () => {
     const h = host()
     const reads = gc(h, { issues: [], pulls: [], 'issues/comments': [] })
