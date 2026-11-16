@@ -63,14 +63,23 @@ def ps(*options, check=False):
             yield int(parts[0]), parts[1], parts[2].split()
 
 
+def runs_dsh(args):
+    """Return whether a ps `args` line runs the dsh program itself — `node …/bin/dsh …` or `dsh …` — which excludes
+    the tmux server whose command line merely embeds the pane command. The ucomm name is deliberately not used:
+    node 24 reports `MainThread` for the service process, and a name whitelist is blind to exactly the process
+    a stop must signal."""
+    programs = [word.rsplit('/', 1)[-1] for word in args[:2]]
+    return ('node' in programs or 'dsh' in programs) and 'tmux' not in programs
+
+
 def running(pid, profile):
     """Return whether `pid` is currently running the DSH service for `profile` (`ps -p` returns nothing once exited)."""
-    return any(found == pid and name in ('node', 'dsh') and serves(args, profile) for found, name, args in ps('-p', str(pid)))
+    return any(found == pid and runs_dsh(args) and serves(args, profile) for found, name, args in ps('-p', str(pid)))
 
 
 def processes(profile):
     """Return PIDs of all running DSH service processes for `profile`, including instances started outside this script and the recorded `service.pid` while still running."""
-    found = [pid for pid, name, args in ps('-ax', check=True) if name in ('node', 'dsh') and serves(args, profile)]
+    found = [pid for pid, name, args in ps('-ax', check=True) if runs_dsh(args) and serves(args, profile)]
     try:
         pid = int((control(profile) / 'service.pid').read_text())
     except (OSError, ValueError):
@@ -78,12 +87,18 @@ def processes(profile):
     return found + [pid] if pid not in found and running(pid, profile) else found
 
 
+# The management API is local; environment HTTP proxies must not stand between this script and it — a proxied
+# probe turns connection-refused into a proxy 502 and can spend the whole timeout as forwarding latency, which
+# reads as neither up nor down reliably.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def state(url):
     """Fetch health and setup status from the management API, or return None if unreachable."""
     request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/state',
                                      headers={'x-orchestrator-request': '1'})
     try:
-        with urllib.request.urlopen(request, timeout=2) as response:
+        with OPENER.open(request, timeout=2) as response:
             value = json.load(response)
         # Keys omitted by another version read as empty so the service is not mistaken for unreachable.
         health, setup = value.get('health') or {}, value.get('setup') or {}
@@ -129,6 +144,23 @@ def status(args):
     return outcome(pids, current)
 
 
+def silent(url):
+    """Return whether the management API at `url` is down: connection-level failure, or any HTTP status (the
+    shutdown path answers 503). A timeout is NOT silence — a slow answer must not read as a stopped service,
+    which is the false success this stop refuses to report."""
+    request = urllib.request.Request(url.rstrip('/') + '/orchestrator/api/state', headers={'x-orchestrator-request': '1'})
+    try:
+        with OPENER.open(request, timeout=2) as response:
+            json.load(response)
+        return False
+    except urllib.error.HTTPError:
+        return True
+    except urllib.error.URLError as error:
+        return not isinstance(error.reason, TimeoutError)
+    except TimeoutError:
+        return False
+
+
 def has_session(session):
     """Return whether the service's own tmux session exists; only that session is ever force-killed."""
     return subprocess.run(['tmux', 'has-session', '-t', '=' + session], capture_output=True).returncode == 0
@@ -153,13 +185,13 @@ def stop(args, intentional=True):
     deadline = time.monotonic() + args.stop_timeout
     session = 'dsh-' + args.profile
     killed = False
-    while (pids or recorded) and (any(running(pid, args.profile) for pid in pids) or state(args.url) is not None):
+    while (pids or recorded) and (any(running(pid, args.profile) for pid in pids) or not silent(args.url)):
         if time.monotonic() >= deadline:
             if not killed and has_session(session):
                 subprocess.run(['tmux', 'kill-session', '-t', '=' + session], capture_output=True)
                 killed, deadline = True, time.monotonic() + 30
                 continue
-            if state(args.url) is not None:
+            if not silent(args.url):
                 raise RuntimeError(f'The orchestrator still answers at {args.url}; the service runs outside this script\'s reach — stop the process by hand.')
             raise RuntimeError('Graceful stop timed out; no reachable service stopped. Check status.')
         time.sleep(0.5)
@@ -186,7 +218,7 @@ def start(args):
             raise RuntimeError('Both dsh and tmux must be on PATH.')
         exists = subprocess.run(['tmux', 'has-session', '-t', '=' + session],
                                 capture_output=True).returncode == 0
-        if state(args.url) is not None:
+        if not silent(args.url):
             raise RuntimeError('An existing orchestrator answers at this URL; refusing duplicate startup.')
         stamp = time.strftime('%Y%m%d-%H%M%S')
         log = ARTIFACTS / f'dsh-superagent-{args.profile}-{stamp}-{os.getpid()}.log'
