@@ -745,6 +745,7 @@ const TEXT = {
   'setup.feishuNoBot': ['飞书机器人接口没有返回机器人的 open_id。', SETUP_PROBLEMS.feishuNoBot[1]],
   'setup.gitcodeCliFailed': ['智能体的 GitCode CLI 不可用。', SETUP_PROBLEMS.gitcodeCliFailed[1]],
   'setup.gitcodeNoAccount': ['智能体的 GitCode CLI 没有报告 GitCode 账号。', SETUP_PROBLEMS.gitcodeNoAccount[1]],
+  'setup.gitcodeNoEmail': ['账号 @{account} 未报告可用的 email；dsh-superagent 需要账号自己的 email 构造提交身份。', SETUP_PROBLEMS.gitcodeNoEmail[1]],
   'setup.gitcodeRepositoryUnreadable': ['@{account} 无法读取 {repository}。', SETUP_PROBLEMS.gitcodeRepositoryUnreadable[1]],
   'setup.gitcodeRepositoryUnreported': ['智能体的 GitCode CLI 没有返回 {repository}。', SETUP_PROBLEMS.gitcodeRepositoryUnreported[1]],
   'setup.gitcodeRepositoryUnset': ['GitCode 来源没有设置监听的仓库。', SETUP_PROBLEMS.gitcodeRepositoryUnset[1]],
