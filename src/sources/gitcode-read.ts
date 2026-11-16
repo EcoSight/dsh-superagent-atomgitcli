@@ -4,7 +4,7 @@ import type { Trigger } from '../core/index.ts'
 import { validItems, type Commands } from '../infra/commands.ts'
 import type { ContextMessage, ContextPartName, ThreadContext } from './kind.ts'
 import type { GitcodeConfig } from './gitcode.ts'
-import { GitcodeCommentSchema, GitcodeIssueSchema, GitcodeJobSchema, GitcodePullSchema, type GitcodeComment } from './gitcode-trigger.ts'
+import { GitcodeCommentSchema, GitcodeIssueSchema, GitcodeJobSchema, GitcodePullSchema, lineOf, type GitcodeComment } from './gitcode-trigger.ts'
 
 /** The agent-safe flag tail every gc invocation carries. */
 const FLAGS = ['--no-interactive', '--no-update-check']
@@ -33,7 +33,7 @@ export async function conversationPage(commands: Commands, kind: 'issue' | 'pull
     const root = comment.discussion_id ? firstOf.get(comment.discussion_id) : undefined
     return { id: String(comment.id), from: comment.user.login, at: comment.created_at ?? '', text: comment.body ?? '',
       ...root && root !== String(comment.id) ? { reply_to: root } : {},
-      ...comment.diff_file ? { path: comment.diff_file, ...(comment.diff_position != null ? { line: comment.diff_position } : {}) } : {} }
+      ...comment.diff_file ? { path: comment.diff_file, ...(lineOf(comment.diff_position) != null ? { line: lineOf(comment.diff_position)! } : {}) } : {} }
   }))
   return { messages, next: listed.length === 100 ? String(page + 1) : null }
 }
@@ -48,7 +48,7 @@ async function discussionMessages(commands: Commands, number: string, discussion
   }
   return items.filter(item => item.discussion_id === discussionId).reverse().map(comment =>
     ({ id: String(comment.id), from: comment.user.login, at: comment.created_at ?? '', text: comment.body ?? '',
-      ...comment.diff_file ? { path: comment.diff_file, ...(comment.diff_position != null ? { line: comment.diff_position } : {}) } : {} }))
+      ...comment.diff_file ? { path: comment.diff_file, ...(lineOf(comment.diff_position) != null ? { line: lineOf(comment.diff_position)! } : {}) } : {} }))
 }
 
 /**
@@ -133,7 +133,7 @@ export async function readGitcode(commands: Commands, resource: string): Promise
     const root = comment.discussion_id ? firstOf.get(comment.discussion_id) : undefined
     return { id: String(comment.id), from: comment.user.login, at: comment.created_at ?? '', text: comment.body ?? '',
       ...root && root !== String(comment.id) ? { reply_to: root } : {},
-      ...comment.diff_file ? { path: comment.diff_file, ...(comment.diff_position != null ? { line: comment.diff_position } : {}) } : {} }
+      ...comment.diff_file ? { path: comment.diff_file, ...(lineOf(comment.diff_position) != null ? { line: lineOf(comment.diff_position)! } : {}) } : {} }
   })
   return { messages, ...listed.length === 20 ? { next_resource: `gitcode/${kind}/${number}/comments/${page + 1}` } : {} }
 }

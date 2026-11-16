@@ -11,13 +11,20 @@ export type GitcodeUser = z.infer<typeof GitcodeUserSchema>
 /**
  * A comment of an issue or a PR. The repo-wide issue-comment stream routes each item to its thread through
  * `target.issue.number` (per-issue and per-PR comment reads carry the same `target`); PR comments carry
- * `discussion_id` (the reply-group key), and inline comments may add `diff_file`/`diff_position`.
+ * `discussion_id` (the reply-group key). Inline comments come in two v5 forms: the review UI's adds `diff_file` with a numeric
+ * `diff_position`, the diff view's is `comment_type: 'diff_comment'` with an object `diff_position` of new-side lines and no file.
  */
+/** An inline comment's line: the review-UI form carries a number, the diff-view form an object of new-side lines. */
+export const lineOf = (position: number | { start_new_line?: number | null; end_new_line?: number | null } | null | undefined): number | null =>
+  typeof position === 'number' ? position : position?.end_new_line ?? position?.start_new_line ?? null
+
 export const GitcodeCommentSchema = z.looseObject({
   id: z.number(), body: z.string().nullish(), user: GitcodeUserSchema,
   created_at: z.string().nullish(), updated_at: z.string().nullish(),
   discussion_id: z.string().nullish(), comment_type: z.string().nullish(),
-  diff_file: z.string().nullish(), diff_position: z.number().nullish(), resolved: z.boolean().nullish(),
+  diff_file: z.string().nullish(),
+  diff_position: z.union([z.number(), z.looseObject({ start_new_line: z.number().nullish(), end_new_line: z.number().nullish(), position_type: z.string().nullish() })]).nullish(),
+  resolved: z.boolean().nullish(),
   target: z.looseObject({
     issue: z.looseObject({ id: z.number().nullish(), title: z.string().nullish(), number: numberish.nullish() }).nullish(),
   }).nullish(),
@@ -94,7 +101,8 @@ export function pullTrigger(pull: GitcodePull, agent: string): Trigger {
 /** Builds a trigger for a comment; `updated_at` versions the id, so an edit is a new event. */
 export function commentTrigger(comment: GitcodeComment, ref: { kind: 'issue' | 'pull'; number: string | number; discussionId?: string }, agent: string): Trigger {
   const at = comment.updated_at ?? comment.created_at ?? new Date().toISOString()
-  const place = comment.diff_file ? `${comment.diff_file}${comment.diff_position != null ? `:${comment.diff_position}` : ''}` : ''
+  const line = lineOf(comment.diff_position)
+  const place = comment.diff_file ? `${comment.diff_file}${line != null ? `:${line}` : ''}` : ''
   return { id: key('gitcode-comment', String(comment.id), comment.updated_at ?? ''), source: SOURCE,
     threads: [{ source: SOURCE, id: threadId(ref.kind, ref.number) }],
     ...author(comment.user, agent, at),
@@ -103,7 +111,7 @@ export function commentTrigger(comment: GitcodeComment, ref: { kind: 'issue' | '
     channel: gitcodeChannel(ref.kind, ref.number, ref.discussionId ?? comment.discussion_id ?? undefined),
     meta: { kind: ref.kind, number: String(ref.number), commentId: comment.id,
       ...(comment.discussion_id ? { discussionId: comment.discussion_id } : {}),
-      ...comment.diff_file ? { path: comment.diff_file, line: comment.diff_position ?? null } : {} } }
+      ...comment.diff_file ? { path: comment.diff_file, line } : {} } }
 }
 
 /** A pipeline run as the Actions run list returns it; `status` spans COMPLETED/RUNNING/FAILED/CANCELED/IGNORED/PAUSED/SUSPEND. */
