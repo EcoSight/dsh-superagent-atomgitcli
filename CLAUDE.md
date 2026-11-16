@@ -26,7 +26,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 研究原型（非官方 DeepSeek 产品）：一个盯住**单个代码托管仓库**的主动式编码代理，打包为 DSH (DeepSeek Harness) bundle，Cordis 插件形态。监听 GitCode（v5 + `gc`，主干；GitHub 为可选账号）与可选飞书；允许名单里的人 @ 智能体 → Eval → 工单 (Ticket) → 独立 DSH Session 执行 → Channel 回写（评论/PR）。适配全程见 `rfc/0001-gitcode-adaptation.md`（P0–P2 完成，真实 E2E 已过 M2）。
 
-**领域流**：`Source → Trigger → Thread → Eval(gate+研判) → Mandate → Ticket → Assignment(Executor) → Channel`。读 `docs/000`–`008`（按序，互相衔接）。
+**领域流**：`Source → Trigger → Thread → Eval(gate+研判) → Mandate → Ticket → Assignment(Executor) → Channel`。读 `docs/000`–`008`（按序，互相衔接）。**explicit 与 inferred 两路分工**（policy 提示词原文语义）：允许名单者的 @ 点名 = **explicit**，主会话 LLM 经 `orchestrator_route` 直连路由（accept/attach/stop/ignore），**不经过规则与评估模式**；其余候选 = **inferred**，走 `orchestrator_eval(_decide)` 评估，**规则（须启用）+ 评估模式（auto）才是它的闸**，命中规则同时收窄 proactive 工单的 worker 权限（work.md）。
 
 分层（改动前先看对应文档）：
 
