@@ -47,7 +47,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## GitCode 适配的既有事实（省去重复考古）
 
 - 命名一经上线不可改（RFC G2）：kind `'gitcode'`；Thread 键 `gitcode:issue:<n>` / `gitcode:pull:<n>`；Trigger id 前缀 `gitcode-*`；KV 前缀 `gitcode-*`。
-- v5 形态：issue `number` 是字符串、PR `number` 是数字，**每仓独立编号**（issue 与 PR 会撞号）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，API 路径却是 `pulls/<n>`；`user.type` 恒空串（bot 无平台标记，靠 `policy.bots` 名单）；无通知 API；PR head ref 为 `refs/merge-requests/<n>/head`。
+- v5 形态：issue `number` 是字符串、PR `number` 是数字，**每仓独立编号**（issue 与 PR 会撞号）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，API 路径却是 `pulls/<n>`；`user.type` 恒空串（bot 无平台标记，靠 `policy.bots` 名单）；无通知 API；PR head ref 为 `refs/merge-requests/<n>/head`。**PR 会话评论不在 `issues/comments`（该端点只有 issue 评论，与 GitHub 不同构），也没有仓库级 PR 评论端点（`pulls/comments` → 400）**——评论流按 `pulls?state=all&sort=updated&direction=desc` 走活跃 PR、逐个读 `pulls/<n>/comments`（评论会更新 PR 的 updated_at，活跃集不漏）。
 - `since` 参数必须带时区（`Z` 或编码的 `+08:00`）并 `encodeURIComponent`——裸时间戳会被服务端拒绝（**HTTP 400**，要求 `yyyy-MM-dd'T'HH:mm:ssXXX` 格式）。
 - `repos/<r>/collaborators` **分页**：默认 `per_page=10`，支持标准 `page`/`per_page`，短页即尾——>10 成员的仓必须翻页读全表，否则有权限的账号被误报无推送权限（#35 在 24 成员的 cli 仓实测命中）。
 - 流水线（P4）：run/job 走 `gc actions run list` / `gc actions job list`（`--json`、`--branch/--commit/--status` 过滤，`--commit` 是客户端过滤；新序在前）；状态枚举 `COMPLETED/RUNNING/FAILED/CANCELED/IGNORED/PAUSED/SUSPEND`（RUNNING/PAUSED/SUSPEND 视为进行中）；`gc api repos/<r>/commits/<branch>` 取 HEAD sha，**分支名必须 `encodeURIComponent`**（带斜杠分支如 `release/1.0` 只有 `%2F` 编码形式可被 v5 解析，裸斜杠多段路径 404——2026-11-13 实测）；**commit 网页 URL 是 `/commits/detail/<sha>`**（不是 `/commit/<sha>`）；完整 job 日志 `gc actions job log <run-id> <job-id> -R <repo>`。

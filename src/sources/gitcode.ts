@@ -199,9 +199,41 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
     const trigger = translate(stream, item, agent, round)
     if (trigger) await ctx.receive(trigger)
   }
-  const newest = Math.max(...items.map(item => Date.parse(String(item.updated_at ?? ''))).filter(Number.isFinite))
+  // PR conversation comments are invisible to the repo-wide comments listing (v5 covers issue comments only, and
+  // no repo-wide PR-comment endpoint exists): walk every pull active since the cursor and take its conversation
+  // comments (#38). A comment updates its pull's updated_at, so an active pull never hides a fresh comment.
+  const pullComments = stream === 'comments' ? await readPullConversations(ctx, round, since, started[stream]!, horizon) : []
+  const newest = Math.max(...[...items, ...pullComments].map(item => Date.parse(String(item.updated_at ?? ''))).filter(Number.isFinite))
   const moved = Number.isFinite(newest) ? cursorAt(new Date(newest).toISOString()) : since
   ctx.state.set(name, { since: Date.parse(moved) > Date.parse(since) ? moved : since, started })
+}
+
+/**
+ * Reads the conversation comments of every pull request active since `since`, receiving each as a pull-comment
+ * Trigger. The repo-wide comments listing covers issue comments only, so a mention in a PR conversation arrives
+ * through this walk; the descending `updated` order ends the pulls walk at the first stale page.
+ */
+async function readPullConversations(ctx: SourceContext, round: Round, since: string, started: string, horizon: number): Promise<Record<string, unknown>[]> {
+  const { login: agent } = ctx.deployment.gitcode!
+  const active = (await fetchPages(ctx, round, 'pulls', since))
+    .filter(item => Date.parse(String(item.updated_at ?? item.created_at ?? '')) >= Date.parse(since))
+  const comments: Record<string, unknown>[] = []
+  for (const pull of active) {
+    const number = Number((pull as { number?: number }).number)
+    if (!Number.isFinite(number)) continue
+    const listed = (await fetchPages(ctx, round, `pulls/${number}/comments`, since)).reverse()
+    comments.push(...listed)
+    for (const item of listed) {
+      if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
+      const at = String(item.updated_at ?? item.created_at ?? '')
+      if (!(Date.parse(at) >= Math.max(Date.parse(started), horizon))) continue
+      if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) continue
+      const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
+      const trigger = comment ? commentTrigger(comment, { kind: 'pull', number }, agent) : undefined
+      if (trigger?.text) await ctx.receive(trigger)
+    }
+  }
+  return comments
 }
 
 /** Pages a list endpoint newest-first (descending order is verified) with a server-side `since` filter, stopping at a short page or an item predating the cursor. */
