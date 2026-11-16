@@ -212,7 +212,7 @@ describe('gitcode repository streams', () => {
   it('stores fresh issues, pulls and comments once, and advances every stream cursor', async () => {
     const h = host()
     const stamp = future()
-    gc(h, { issues: [issueItem(stamp)], pulls: [pullItem(stamp)], 'issues/comments': [commentItem(stamp)] })
+    gc(h, { issues: [issueItem(stamp)], pulls: [pullItem(stamp)], 'issues/comments': [commentItem(stamp)], 'pulls/15/comments': [] })
     await pollRound(h.ctx)
     expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
     expect(h.store.triggers.get(key('gitcode-pull', '15'))).toBeDefined()
@@ -220,6 +220,36 @@ describe('gitcode repository streams', () => {
     expect(sinceOf(h)).toBeDefined()
     await pollRound(h.ctx)
     expect(await h.receive.mock.results.at(-1)!.value).toBe('duplicate')
+    h.store.close()
+  })
+  it('receives a mention from a PR conversation: the comments stream walks the pulls active since the cursor', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stamp = future()
+    const reads = gc(h, { issues: [], pulls: [pullItem(stamp)], 'issues/comments': [],
+      'pulls/15/comments': [{ id: 201, body: '@agent-bot review this', user: { login: 'alice' }, created_at: stamp, updated_at: stamp }] })
+    await pollRound(h.ctx)
+    expect(h.receive).toHaveBeenCalledTimes(1)
+    const trigger = h.receive.mock.calls[0]![0] as Trigger
+    expect(trigger.threads).toEqual([{ source: SOURCE, id: 'pull:15' }])
+    expect(trigger.addressed).toBe('mention')
+    expect(reads.filter(read => read.includes('pulls/15/comments'))).toHaveLength(1)
+    h.store.close()
+  })
+  it('skips the agent account\'s own PR conversation comments, whatever their case', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stamp = future()
+    gc(h, { issues: [], pulls: [pullItem(stamp)], 'issues/comments': [],
+      'pulls/15/comments': [{ id: 202, body: '@agent-bot review this', user: { login: 'AGENT-Bot' }, created_at: stamp, updated_at: stamp }] })
+    await pollRound(h.ctx)
+    expect(h.receive).not.toHaveBeenCalled()
+    h.store.close()
+  })
+  it('walks no pull conversation whose pull was not active since the cursor', async () => {
+    const h = host({ observeIssues: false, observePulls: false, observeComments: true })
+    const stale = new Date(Date.now() - 3600_000).toISOString()
+    const reads = gc(h, { issues: [], pulls: [pullItem(stale)], 'issues/comments': [], 'pulls/15/comments': [] })
+    await pollRound(h.ctx)
+    expect(reads.some(read => read.includes('pulls/15/comments'))).toBe(false)
     h.store.close()
   })
   it('sends a timezone-aware, URL-encoded since filter on every stream query', async () => {
@@ -233,14 +263,14 @@ describe('gitcode repository streams', () => {
   })
   it('skips the agent account\'s own items, whatever their case', async () => {
     const h = host()
-    gc(h, { issues: [issueItem(future(), 'AGENT-Bot')], pulls: [pullItem(future(), 'agent-BOT')], 'issues/comments': [commentItem(future(), 'Agent-Bot')] })
+    gc(h, { issues: [issueItem(future(), 'AGENT-Bot')], pulls: [pullItem(future(), 'agent-BOT')], 'issues/comments': [commentItem(future(), 'Agent-Bot')], 'pulls/15/comments': [] })
     await pollRound(h.ctx)
     expect(h.receive).not.toHaveBeenCalled()
     h.store.close()
   })
   it('skips unreadable items without failing the round', async () => {
     const h = host()
-    gc(h, { issues: [{ id: 'broken' }, issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    gc(h, { issues: [{ id: 'broken' }, issueItem()], pulls: [pullItem()], 'issues/comments': [commentItem()], 'pulls/15/comments': [] })
     await pollRound(h.ctx)
     expect(h.store.triggers.get(key('gitcode-issue', '15'))).toBeDefined()
     expect(sinceOf(h)).toBeDefined()
@@ -463,7 +493,7 @@ describe('gitcode M1 (mock level)', () => {
   it('takes an allowed sender\'s mention through the gate as an explicit candidate', async () => {
     const h = host({ observeComments: true })
     const stamp = future()
-    gc(h, { 'issues/comments': [{ ...commentItem(stamp), body: '@agent-bot please fix the leak' }] })
+    gc(h, { pulls: [], 'issues/comments': [{ ...commentItem(stamp), body: '@agent-bot please fix the leak' }], 'pulls/15/comments': [] })
     await pollRound(h.ctx)
     const id = key('gitcode-comment', '99', stamp)
     expect(h.store.triggers.get(id)).toBeDefined()
@@ -493,7 +523,7 @@ describe('gitcode account problem visibility', () => {
 describe('gitcode minor fixes', () => {
   it('reads no path of a stream that is off, and clears its cursor entry', async () => {
     const h = host({ observeIssues: false, observePulls: true })
-    const reads = gc(h, { pulls: [pullItem()], 'issues/comments': [commentItem()] })
+    const reads = gc(h, { pulls: [pullItem()], 'issues/comments': [commentItem()], 'pulls/15/comments': [] })
     await pollRound(h.ctx)
     expect(reads.some(read => read.includes('issues?'))).toBe(false)
     expect(h.store.get(KV.gitcode.stream('issues'))).toBeUndefined()
