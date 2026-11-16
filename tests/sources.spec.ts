@@ -973,7 +973,7 @@ describe('github source', () => {
 describe('source context', () => {
   it('gives each kind the setup problem whose place it is', () => {
     const feishu: SetupProblem = { place: 'feishu', code: 'feishuNoBot', values: {}, detail: 'No bot' }
-    const github: SetupProblem = { place: 'github', code: 'agentCliUnset', values: {}, detail: 'No CLI' }
+    const github: SetupProblem = { place: 'github', code: 'githubCliFailed', values: {}, detail: 'No CLI' }
     const h = host({ feishuProblem: feishu, setupProblem: github })
     expect(h.context(feishuKind).problem).toBe(feishu)
     expect(h.context(githubKind).problem).toBe(github)
