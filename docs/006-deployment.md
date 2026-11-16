@@ -108,7 +108,7 @@ scripts/dsh-superagent status
 
 `start` runs `dsh --profile superagent` in tmux session `dsh-superagent`, or `dsh-<profile>` for another profile. It waits up to one minute for the runtime to become ready or report a setup requirement. On a first run it prints the missing setup information. It refuses duplicate instances, including ones started outside this script.
 
-`stop` and `restart` request graceful shutdown and wait up to five minutes for Executors. They never force-kill the process or touch other tmux sessions.
+`stop` and `restart` request graceful shutdown and wait up to five minutes for Executors, and a stop is reported only once the orchestrator no longer answers. A service that will not stop that way — a process the script's scan cannot see, or one that ignores SIGINT — is killed with its own tmux session (`dsh-<profile>`); no other session is ever touched, and an orchestrator that answers from outside the script's reach is reported as not stopped instead of a success it cannot verify.
 
 `status` prints process ids, health and setup problems. For a different profile or port, use `--profile` and `--url`, or set `DSH_SUPERAGENT_PROFILE` and `DSH_SUPERAGENT_URL`.
 
