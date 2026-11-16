@@ -135,6 +135,15 @@ export function pollFailure(failures: number, threshold: number, error: unknown)
 
 interface Round { started: string; signal?: AbortSignal; failures: string[]; tally: Tally; pulls: Map<number, Promise<Pull>> }
 const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOString(), signal, failures: [], tally: { skipped: 0 }, pulls: new Map() })
+
+const today = (): string => new Date().toISOString().slice(0, 10)
+/** Counts one own-account message skipped today: the health detail surfaces it, so an operator can answer "why no
+ * response" for a mention posted from the agent's own account instead of digging through the platform (#37). */
+function countOwnSkip(ctx: SourceContext): void {
+  const day = today()
+  const stored = ctx.state.get(KV.gitcode.ownSkips)
+  ctx.state.set(KV.gitcode.ownSkips, { date: day, count: stored?.date === day ? stored.count + 1 : 1 })
+}
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || ctx.config(SOURCE) === undefined
 
 /**
@@ -176,7 +185,10 @@ export async function pollRound(ctx: SourceContext, signal?: AbortSignal): Promi
       throw error
     }))
   if (round.failures.length) throw new Error(`${round.failures.length} GitCode reads failed: ${round.failures.slice(0, 3).join('; ')}`)
-  ctx.report(SOURCE, { state: 'ready', detail: `next poll ≥ ${config.pollSeconds}s${round.tally.skipped ? `; ${round.tally.skipped} unreadable items skipped` : ''}`, at: round.started })
+  // Own-account skips stay visible for the whole day: the counter outlives the round that skipped them (#37).
+  const own = ctx.state.get(KV.gitcode.ownSkips)
+  const ownSkipped = own?.date === today() && own.count ? `; ${own.count} own-account messages skipped in 24h` : ''
+  ctx.report(SOURCE, { state: 'ready', detail: `next poll ≥ ${config.pollSeconds}s${round.tally.skipped ? `; ${round.tally.skipped} unreadable items skipped` : ''}${ownSkipped}`, at: round.started })
   return config.pollSeconds
 }
 
@@ -195,7 +207,7 @@ async function readStream(ctx: SourceContext, round: Round, stream: Stream): Pro
     const at = String(item.updated_at ?? item.created_at ?? '')
     if (!(Date.parse(at) >= Math.max(Date.parse(started[stream]!), horizon))) continue
     // The agent's own messages produce no Triggers; logins resolve case-insensitively, so compare that way.
-    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) continue
+    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
     const trigger = translate(stream, item, agent, round)
     if (trigger) await ctx.receive(trigger)
   }
@@ -227,7 +239,7 @@ async function readPullConversations(ctx: SourceContext, round: Round, since: st
       if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
       const at = String(item.updated_at ?? item.created_at ?? '')
       if (!(Date.parse(at) >= Math.max(Date.parse(started), horizon))) continue
-      if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) continue
+      if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
       const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
       const trigger = comment ? commentTrigger(comment, { kind: 'pull', number }, agent) : undefined
       if (trigger?.text) await ctx.receive(trigger)
@@ -295,7 +307,7 @@ async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Pro
   for (const item of items) {
     if (stopped(ctx, round)) throw new Error('The GitCode Source stopped during the poll')
     if (!(Date.parse(String(item.updated_at ?? item.created_at ?? '')) >= Date.parse(since))) continue
-    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) continue
+    if (sameName(String((item.user as { login?: string } | undefined)?.login ?? ''), agent)) { countOwnSkip(ctx); continue }
     const [comment] = validItems(GitcodeCommentSchema, [item], round.tally)
     const trigger = comment ? commentTrigger(comment, { kind, number }, agent) : undefined
     if (trigger?.text) await ctx.receive(trigger)
