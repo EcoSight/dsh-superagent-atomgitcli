@@ -56,7 +56,7 @@ export function DeploymentPage({ setup, form, accounts: showAccounts }: { setup:
   const feishu = accounts?.feishu ? accounts.feishu.name || accounts.feishu.botId
     : setup.feishuProblem ? setupText(t, setup.feishuProblem) : t('deploymentFeishuNone')
   const gitcode = accounts?.gitcode ? `@${accounts.gitcode.login}`
-    : setup.gitcodeProblem ? setupText(t, setup.gitcodeProblem) : t('deploymentGitcodeNone')
+    : t('deploymentGitcodeNone')
   const github = accounts?.github ? `@${accounts.github.login}`
     : setup.githubProblem ? setupText(t, setup.githubProblem) : t('deploymentGithubNone')
   return <form className="dt-form" onSubmit={event => { void draft.submit(event) }}>

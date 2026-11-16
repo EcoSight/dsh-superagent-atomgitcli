@@ -172,9 +172,10 @@ it('shows the GitCode account and its setup problem on the Deployment page', asy
   expect(text()).toContain('GitHub 账号')
   expect(text()).toContain('@gh-agent')
   server.setup = { ...server.setup, accounts: null,
-    gitcodeProblem: problemOf('gitcodeCliFailed', { output: 'exit 1' }) }
+    problem: problemOf('gitcodeCliFailed', { output: 'exit 1' }) }
   await render()
-  expect(text()).toContain('智能体的 GitCode CLI 不可用')
+  // A failed GitCode account is the setup problem itself — the backbone — named in the page's banner.
+  expect(text()).toContain('部署检查未通过：智能体的 GitCode CLI 不可用')
   // A failed optional GitHub account names its problem on its own row, never blocking the backbone.
   server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, github: null },
     githubProblem: problemOf('githubCliFailed', { output: 'exit 1' }) }
