@@ -134,6 +134,18 @@ describe('gitcode branch CI translation', () => {
     expect(text).toContain('Check')
     expect(text).not.toContain('gc actions job log')
   })
+  it('counts failing jobs by distinct name, the identity of the failure set', () => {
+    const same: CiFailure = { workflow: 'Lint', runNumber: 4, runId: '9d1e2f3', jobs: [{ name: 'Check', id: 'j8' }] }
+    const text = ciSummary(REPO, 'main', sha, [failure, same], [])
+    expect(text).toContain('(1 failing jobs)')
+    expect(text).not.toContain('(2 failing jobs)')
+  })
+  it('omits run metadata when no run exists at the head, instead of a dead resource id', () => {
+    const trigger = branchCiTrigger('main', sha, 1, undefined, 'summary text', gitcodeCommit(REPO, sha))
+    expect(trigger.meta).toMatchObject({ ci: true, branch: 'main', sha, revision: 1 })
+    expect(trigger.meta).not.toHaveProperty('runNumber')
+    expect(trigger.meta).not.toHaveProperty('runId')
+  })
 })
 
 describe('gitcode deployment fields', () => {
