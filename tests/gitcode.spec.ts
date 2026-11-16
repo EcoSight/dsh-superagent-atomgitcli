@@ -483,7 +483,7 @@ describe('gitcode account problem visibility', () => {
     const parts: SourceContextDeps = { store, engine: { receive: (): void => {} } as never, outbox: { send: (): void => {} },
       commands: new Commands(() => testDeployment({ gitcode: undefined }), {}, new AbortController().signal), sources, deployment: testDeployment({ gitcode: undefined }),
       ready: Promise.resolve(), configured: () => true, receive: (): 'stored' => 'stored',
-      gitcodeProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
+      setupProblem: { place: 'gitcode', code: 'gitcodeCliFailed', values: {}, detail: 'The agent GitCode CLI does not work.' } }
     await pollRound(sourceContextOf(parts, gitcodeKind))
     expect(board.all[SOURCE]).toMatchObject({ state: 'paused', detail: 'The agent GitCode CLI does not work.' })
     store.close()
