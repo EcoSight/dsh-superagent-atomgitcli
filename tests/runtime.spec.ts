@@ -156,7 +156,7 @@ beforeEach(async () => {
     [`${AGENT()} api user`]: '{"login":"agent-bot","id":7}', [`${AGENT()} api repos/acme/widgets --jq {name: .full_name, push: .permissions.push}`]: '{"name":"acme/widgets","push":true}\n',
     [`${GC()} api user`]: '{"login":"agent-bot","email":"agent-bot@example.invalid"}',
     [`${GC()} api repos/acme/widgets`]: '{"full_name":"acme/widgets"}',
-    [`${GC()} api repos/acme/widgets/collaborators`]: '[{"login":"agent-bot","access_level":50}]',
+    [`${GC()} api repos/acme/widgets/collaborators?per_page=100&page=1`]: '[{"login":"agent-bot","access_level":50}]',
     [`${OTHER()} api user`]: '{"login":"agent-bot","id":7}', [`${OTHER()} api repos/acme/widgets --jq {name: .full_name, push: .permissions.push}`]: '{"name":"acme/widgets","push":true}\n',
     [`${BOT()} auth status`]: JSON.stringify({ appId: 'cli_bot', brand: 'feishu', identities: { bot: { status: 'ready' } } }),
     [`${BOT()} config strict-mode`]: 'strict-mode: bot (source: profile)',
@@ -859,9 +859,9 @@ it('reports each setup problem where the operator fixes it, and checks the agent
     await next.ready
     expect(next.setupProblem).toMatchObject({ place, code, values })
   }
-  answers[`${GC()} api repos/acme/widgets/collaborators`] = '[{"login":"agent-bot","access_level":20}]'
+  answers[`${GC()} api repos/acme/widgets/collaborators?per_page=100&page=1`] = '[{"login":"agent-bot","access_level":20}]'
   await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'agent-bot', repository: 'acme/widgets' })
-  answers[`${GC()} api repos/acme/widgets/collaborators`] = '[{"login":"agent-bot","access_level":50}]'
+  answers[`${GC()} api repos/acme/widgets/collaborators?per_page=100&page=1`] = '[{"login":"agent-bot","access_level":50}]'
   // The agent CLI runs in the workers' environment: without the shims on PATH.
   const check = subprocess.spawn.mock.calls.map(([spec]) => spec.argv).find(argv => argv.includes(GC()))!
   expect(check[0]).toBe('env')
@@ -917,7 +917,7 @@ it('checks only the account a Source save changes, so a problem setup has elsewh
   writeFileSync(otherGc, '#!/bin/sh\n', { mode: 0o755 })
   answers[`${otherGc} api user`] = '{"login":"agent-bot","email":"agent-bot@example.invalid"}'
   answers[`${otherGc} api repos/acme/widgets`] = '{"full_name":"acme/widgets"}'
-  answers[`${otherGc} api repos/acme/widgets/collaborators`] = '[{"login":"agent-bot","access_level":50}]'
+  answers[`${otherGc} api repos/acme/widgets/collaborators?per_page=100&page=1`] = '[{"login":"agent-bot","access_level":50}]'
   const gitcode = next.settings.block('source:gitcode')
   const value = gitcode.value as { enabled: boolean; config: Record<string, unknown> }
   expect(await next.settings.save('source:gitcode', { ...value, config: { ...value.config, cli: otherGc } }, gitcode.revision, 'panel'))
@@ -942,10 +942,10 @@ it('checks a changed account CLI before saving it, restarts after the save, and 
   await expect(save({ cli: OTHER() }, 'tool')).rejects.toThrow('can only be changed in the management panel')
   answers[`${OTHER()} api user`] = '{"login":"agent-bot","email":"agent-bot@example.invalid"}'
   answers[`${OTHER()} api repos/acme/widgets`] = '{"full_name":"acme/widgets"}'
-  answers[`${OTHER()} api repos/acme/widgets/collaborators`] = '[{"login":"agent-bot","access_level":20}]'
+  answers[`${OTHER()} api repos/acme/widgets/collaborators?per_page=100&page=1`] = '[{"login":"agent-bot","access_level":20}]'
   await expect(save({ cli: OTHER() })).rejects.toMatchObject({ code: 'gitcodeRepositoryReadOnly', values: { account: 'agent-bot' } })
   expect(restarts).not.toHaveBeenCalled()
-  answers[`${OTHER()} api repos/acme/widgets/collaborators`] = '[{"login":"agent-bot","access_level":50}]'
+  answers[`${OTHER()} api repos/acme/widgets/collaborators?per_page=100&page=1`] = '[{"login":"agent-bot","access_level":50}]'
   expect(await save({ cli: OTHER() })).toMatchObject({ saved: true, restarting: true })
   await vi.waitFor(() => expect(restarts).toHaveBeenCalledTimes(1))
   // Other fields of the Source take effect without a restart.
