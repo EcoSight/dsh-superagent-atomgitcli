@@ -84,6 +84,13 @@ describe('setup', () => {
     await needs('gitcode', 'gitcodeCliMissing', { output: 'bin/gc must be a command name or an absolute path' }, { repository, cli: 'bin/gc' })
     await needs('gitcode', 'gitcodeCliFailed', {}, { repository, cli: program(join(dir, 'bin', 'gc-broken'), 'exit 1') })
     await needs('gitcode', 'gitcodeNoAccount', {}, { repository, cli: program(join(dir, 'bin', 'gc-anonymous'), `echo '{}'`) })
+    // Reported login but no usable email: a distinct problem, not "no account" — the fix is the account's profile.
+    const emailless = program(join(dir, 'bin', 'gc-emailless'), `case "$*" in
+  "api user") echo '{"login":"Agent-Bot"}' ;;
+  *) exit 1 ;;
+esac`)
+    await needs('gitcode', 'gitcodeNoEmail', { account: 'Agent-Bot' }, { repository, cli: emailless })
+    await needs('gitcode', 'gitcodeNoEmail', { account: 'Agent-Bot' }, { repository, cli: program(join(dir, 'bin', 'gc-empty-email'), `echo '{"login":"Agent-Bot","email":""}'`) })
     // Signed in, but the account is missing from the collaborators list or below Developer (30): it cannot push.
     await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-outsider'), 'Agent-Bot', 50, false) })
     await needs('gitcode', 'gitcodeRepositoryReadOnly', { account: 'Agent-Bot', repository }, { repository, cli: gc(join(dir, 'bin', 'gc-reader'), 'Agent-Bot', 20) })

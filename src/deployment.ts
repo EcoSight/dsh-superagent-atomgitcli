@@ -137,7 +137,10 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   return { cli, appId: status.appId, brand: status.brand, botId: info.bot.open_id, name: info.bot.app_name }
 }
 
-const GitcodeLogin = z.object({ login: z.string().min(1), email: z.string().min(3) })
+// The account check and the commit-identity email are separate: a reported login without a usable email is its own
+// problem (the operator fixes the account's profile), not "the CLI did not report an account".
+const GitcodeAccount = z.object({ login: z.string().min(1) })
+const GitcodeEmail = z.object({ login: z.string().min(1), email: z.string().min(3) })
 const Collaborators = z.array(z.looseObject({ login: z.string(), access_level: z.number() }))
 const GitcodeRepoName = z.object({ full_name: z.string().min(1) })
 /**
@@ -155,8 +158,11 @@ export async function resolveGitcodeDeployment(machine: Machine, config: unknown
   if (!accounts.cli) throw new SetupError('gitcodeCliUnset')
   let cli: string
   try { cli = executable(accounts.cli, path, workerBin(stateDir)) } catch (error) { throw new SetupError('gitcodeCliMissing', { output: reason(error) }) }
-  const user = parsed(GitcodeLogin, await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('gitcodeCliFailed', { output: reason(error) }) }))
+  const reported = await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('gitcodeCliFailed', { output: reason(error) }) })
+  const user = parsed(GitcodeAccount, reported)
   if (!user) throw new SetupError('gitcodeNoAccount')
+  const identified = parsed(GitcodeEmail, reported)
+  if (!identified) throw new SetupError('gitcodeNoEmail', { account: user.login })
   const canonical = parsed(GitcodeRepoName, await probe([cli, 'api', `repos/${remote}`]).catch((error: unknown) => {
     throw new SetupError('gitcodeRepositoryUnreadable', { account: user.login, repository: remote, output: reason(error) })
   }))
@@ -167,5 +173,5 @@ export async function resolveGitcodeDeployment(machine: Machine, config: unknown
   }))
   const access = collaborators?.find(member => sameName(member.login, user.login))
   if (!access || access.access_level < 30) throw new SetupError('gitcodeRepositoryReadOnly', { account: user.login, repository })
-  return { ...machine, repository, gitcode: { cli, login: user.login, repository, email: user.email } }
+  return { ...machine, repository, gitcode: { cli, login: user.login, repository, email: identified.email } }
 }
