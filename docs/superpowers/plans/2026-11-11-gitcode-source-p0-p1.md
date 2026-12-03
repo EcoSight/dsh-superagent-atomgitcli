@@ -4,7 +4,7 @@
 
 **Goal:** Implement the GitCode platform's P0 (capability-verification spike) and P1 (GitCode Source) phases of RFC-0001: a working `gitcode` Source kind that turns GitCode issue/PR comments into Tickets, mirroring the GitHub Source without touching `src/core/`.
 
-**Architecture:** A new Source plugin (`src/sources/gitcode*.ts`) registered with the existing `SourceRegistry`, polling GitCode v5 REST endpoints through the user's `gc` CLI via `Commands.run` (not the GitHub-specific `Commands.api`). The agent's GitCode account is resolved as an **optional** deployment account (the Feishu pattern), so the GitCode Source runs beside the GitHub Source until P2 swaps the backbone. All facts below were verified by read-only probes on 2026-11-11 (gc 0.16.0, `infra-test/gctest1`) and are recorded in `rfc/0001-gitcode-adaptation.md`.
+**Architecture:** A new Source plugin (`src/sources/gitcode*.ts`) registered with the existing `SourceRegistry`, polling GitCode v5 REST endpoints through the user's `gc` CLI via `Commands.run` (not the GitHub-specific `Commands.api`). The agent's GitCode account is resolved as an **optional** deployment account (the Feishu pattern), so the GitCode Source runs beside the GitHub Source until P2 swaps the backbone. All facts below were verified by read-only probes on 2026-11-11 (gc 0.16.0, `acme/widgets`) and are recorded in `rfc/0001-gitcode-adaptation.md`.
 
 **Tech Stack:** TypeScript (ESM, `.ts` import extensions), zod v4 (`z.looseObject`), vitest, tsdown, pnpm; `gc` CLI (≥ 0.16.0) as the GitCode API client.
 
@@ -54,20 +54,20 @@ A bash script that runs each probe through `gc api` (authenticated, read-only GE
 
 | file | path | purpose |
 | --- | --- | --- |
-| `issues-desc.json` | `repos/infra-test/gctest1/issues?state=all&sort=updated&direction=desc&per_page=5` | list shape, ordering |
-| `issues-asc-since.json` | `repos/infra-test/gctest1/issues?state=all&sort=updated&direction=asc&per_page=5&since=2026-06-01T00:00:00Z` | server-side since filter |
-| `issues-since-bare.json` | `repos/infra-test/gctest1/issues?state=all&per_page=5&since=2026-01-01T00:00:00` | the silent-empty trap, kept as evidence |
-| `issue-detail.json` | `repos/infra-test/gctest1/issues/63` | issue object shape |
-| `issues-comments.json` | `repos/infra-test/gctest1/issues/comments?per_page=5` | repo-wide conversation-comment stream |
-| `issue-comments.json` | `repos/infra-test/gctest1/issues/<pick-a-number-with-comments>/comments?per_page=5` | per-issue comments (pick the number from `issues-comments.json` items) |
-| `pulls-desc.json` | `repos/infra-test/gctest1/pulls?state=all&sort=updated&direction=desc&per_page=5` | PR list shape + sort support |
-| `pull-detail.json` | `repos/infra-test/gctest1/pulls/11` | PR object shape |
-| `pull-comments.json` | `repos/infra-test/gctest1/pulls/11/comments?per_page=5` | PR comments incl. `discussion_id`/`diff_file` |
-| `pull-reviews.json` | `repos/infra-test/gctest1/pulls/11/reviews` | probe: does a reviews endpoint exist (200 or error — record either) |
+| `issues-desc.json` | `repos/acme/widgets/issues?state=all&sort=updated&direction=desc&per_page=5` | list shape, ordering |
+| `issues-asc-since.json` | `repos/acme/widgets/issues?state=all&sort=updated&direction=asc&per_page=5&since=2026-06-01T00:00:00Z` | server-side since filter |
+| `issues-since-bare.json` | `repos/acme/widgets/issues?state=all&per_page=5&since=2026-01-01T00:00:00` | the silent-empty trap, kept as evidence |
+| `issue-detail.json` | `repos/acme/widgets/issues/63` | issue object shape |
+| `issues-comments.json` | `repos/acme/widgets/issues/comments?per_page=5` | repo-wide conversation-comment stream |
+| `issue-comments.json` | `repos/acme/widgets/issues/<pick-a-number-with-comments>/comments?per_page=5` | per-issue comments (pick the number from `issues-comments.json` items) |
+| `pulls-desc.json` | `repos/acme/widgets/pulls?state=all&sort=updated&direction=desc&per_page=5` | PR list shape + sort support |
+| `pull-detail.json` | `repos/acme/widgets/pulls/11` | PR object shape |
+| `pull-comments.json` | `repos/acme/widgets/pulls/11/comments?per_page=5` | PR comments incl. `discussion_id`/`diff_file` |
+| `pull-reviews.json` | `repos/acme/widgets/pulls/11/reviews` | probe: does a reviews endpoint exist (200 or error — record either) |
 | `user.json` | `user` | account object shape |
-| `repo-detail.json` | `repos/infra-test/gctest1` | repo object shape (no `permissions` — evidence) |
-| `error-404.json` (+ `.err`) | `repos/infra-test/gctest1/issues/999999` | 404 error output form (use `|| true` so the script continues) |
-| `collaborators.json` | `repos/infra-test/gctest1/collaborators?per_page=5` | probe: push-permission alternative signal (record 200/4xx shape) |
+| `repo-detail.json` | `repos/acme/widgets` | repo object shape (no `permissions` — evidence) |
+| `error-404.json` (+ `.err`) | `repos/acme/widgets/issues/999999` | 404 error output form (use `|| true` so the script continues) |
+| `collaborators.json` | `repos/acme/widgets/collaborators?per_page=5` | probe: push-permission alternative signal (record 200/4xx shape) |
 
 - [ ] **Step 2: Run the script and verify fixtures**
 

@@ -8,7 +8,7 @@ GitCode 无通知 API，dsh-superagent 的 GitCode 源目前只轮询 Issue/PR/�
 
 > **CI 失败 → 自动开单 → worker 读着失败原因自己修 → 开 PR → 人合并（D6）→ 恢复触发落线程收尾。**
 
-前置全部就绪：`gc actions run list` 已验证（status/branch/event/commit 过滤，run 字段含 `run_number/status/event/head_branch/head_sha/workflow_name/workflow_run_id`，新序在前）；`gc actions job list/log` 可取失败 job 与日志；测试仓 `atomgit-cli/dsh-superagent-test` 带**受控失败杠杆**（`.ci/signal` = `ok`/`fail`）。
+前置全部就绪：`gc actions run list` 已验证（status/branch/event/commit 过滤，run 字段含 `run_number/status/event/head_branch/head_sha/workflow_name/workflow_run_id`，新序在前）；`gc actions job list/log` 可取失败 job 与日志；测试仓 `example-org/ci-test-repo` 带**受控失败杠杆**（`.ci/signal` = `ok`/`fail`）。
 
 ## 用户已定（2026-11-12 交互确认）
 

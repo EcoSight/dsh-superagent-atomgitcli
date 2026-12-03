@@ -19,7 +19,7 @@ import { testDeployment, testMachine } from './fixtures/deployment.ts'
 import { SOURCE, branchCiTrigger, ciSummary, commentTrigger, gitcodeAddress, gitcodeChannel, gitcodeCommit, gitcodePage,
   issueTrigger, mentions, pullTrigger, threadId, type CiFailure, type GitcodeComment, type GitcodeIssue, type GitcodePull } from '../src/sources/gitcode-trigger.ts'
 
-const REPO = 'infra-test/gctest1'
+const REPO = 'acme/widgets'
 const agent = 'agent-bot'
 const issue = (fields: Partial<GitcodeIssue> = {}): GitcodeIssue => ({ id: 1, number: '15', title: 'Fix the leak', state: 'open',
   body: '@agent-bot please fix', user: { login: 'alice' }, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z',
@@ -126,7 +126,7 @@ describe('gitcode branch CI translation', () => {
     expect(text).toContain(`gitcode/runs/${run.id}`)
     expect(text).toContain(`gc actions job log ${run.id} 2f7f94a302c149e2964385b506f89aa3 -R ${REPO}`)
     expect(text).toContain('gitcode/runs/9d1e2f3')
-    expect(text).toContain('gc actions job log 9d1e2f3 j9 -R infra-test/gctest1')
+    expect(text).toContain('gc actions job log 9d1e2f3 j9 -R acme/widgets')
   })
   it('summarizes a recovery by naming the previously failing jobs, without a log pointer', () => {
     const text = ciSummary(REPO, 'main', sha, [], ['Check'])
@@ -167,7 +167,7 @@ function host(config: Record<string, unknown> = { observeIssues: true, observePu
   const executor: Executor = { start: vi.fn(async () => {}), deliver: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
   const outbox = { send: (): void => {}, status: () => undefined, withdraw: (): void => {} }
   const engine = new Engine({ repo: store, scope: sources, policy: () => settingsPolicy(store.settings(), sources), assessor, executor, outbox })
-  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
+  const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'acme/widgets', email: 'agent-bot@example.invalid' } })
   const commands = new Commands(() => deployment, {}, new AbortController().signal)
   const receive = vi.fn(async (trigger: Trigger) => { const result = engine.receive(trigger); engine.evaluateDue(); return result })
   const parts: SourceContextDeps = { store, engine, outbox: { send: message => { store.receipts.add(message) } }, commands, sources,
@@ -180,7 +180,7 @@ function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string
   vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
   vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
     reads.push(String(args[1]))
-    const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+    const path = String(args[1]).replace(/^repos\/acme\/widgets\//, '').split('?')[0]!
     if (!(path in routes)) throw new Error(`unmocked path: ${path}`)
     const route = routes[path]
     const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
@@ -193,10 +193,10 @@ function gc(h: ReturnType<typeof host>, routes: Record<string, unknown>): string
 const future = (): string => new Date(Date.now() + 60_000).toISOString()
 const issueItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 1, number: '15', title: 'Fix the leak', state: 'open',
   body: 'please fix', user: { login }, created_at: at, updated_at: at,
-  html_url: 'https://gitcode.com/infra-test/gctest1/issues/15' })
+  html_url: 'https://gitcode.com/acme/widgets/issues/15' })
 const pullItem = (at = future(), login = 'bob'): Record<string, unknown> => ({ id: 2, number: 15, title: 'Fix', state: 'open', body: '',
   user: { login }, created_at: at, updated_at: at,
-  html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' })
+  html_url: 'https://gitcode.com/acme/widgets/merge_requests/15' })
 const commentItem = (at = future(), login = 'alice'): Record<string, unknown> => ({ id: 99, body: 'look at this',
   user: { login }, created_at: at, updated_at: at, target: { issue: { id: 1, title: 'T', number: 1 } } })
 const sinceOf = (h: ReturnType<typeof host>): string | undefined => h.store.get(KV.gitcode.stream('issues'))?.since
@@ -360,7 +360,7 @@ describe('gitcode subscribed threads', () => {
 
   it('delivers a subscribed issue thread\'s new comments and advances its cursor', async () => {
     const h = host(quiet)
-    thread(h, 'issue:30', { isPr: false, title: 'Known', url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
+    thread(h, 'issue:30', { isPr: false, title: 'Known', url: 'https://gitcode.com/acme/widgets/issues/30' })
     const stamp = future()
     gc(h, { 'issues/30/comments': [commentItem(stamp)] })
     await pollRound(h.ctx)
@@ -372,7 +372,7 @@ describe('gitcode subscribed threads', () => {
     const h = host(quiet)
     thread(h, 'pull:11')
     const stamp = future()
-    gc(h, { 'pulls/11': { ...pullItem(stamp), number: 11, html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' },
+    gc(h, { 'pulls/11': { ...pullItem(stamp), number: 11, html_url: 'https://gitcode.com/acme/widgets/merge_requests/11' },
       'pulls/11/comments': [commentItem(stamp)] })
     await pollRound(h.ctx)
     expect(h.store.threads.get('gitcode:pull:11')?.meta).toMatchObject({ isPr: true, title: 'Fix', number: '11' })
@@ -412,7 +412,7 @@ describe('gitcode subscribed threads', () => {
 describe('gitcode channel', () => {
   /** A Commands instance bound to a GitCode account, recording every argv it runs. */
   function channelHost(answer: () => string) {
-    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } })
+    const deployment = testDeployment({ gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'acme/widgets', email: 'agent-bot@example.invalid' } })
     const commands = new Commands(() => deployment, {}, new AbortController().signal)
     const calls: string[][] = []
     vi.spyOn(commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
@@ -429,7 +429,7 @@ describe('gitcode channel', () => {
   it('posts an issue comment once, with the idempotency marker in the body', async () => {
     const h = channelHost(() => '[]')
     await expect(sendGitcode(h, message('issue', '30'))).resolves.toBe('sent')
-    expect(h.calls[0]).toEqual(['issue', 'comments', '30', '-R', 'infra-test/gctest1', '--json', '--no-interactive', '--no-update-check'])
+    expect(h.calls[0]).toEqual(['issue', 'comments', '30', '-R', 'acme/widgets', '--json', '--no-interactive', '--no-update-check'])
     expect(h.calls[1]).toContain('issue')
     expect(h.calls[1]).toContain('comment')
     expect(h.calls[1]).toContain('done\n\n<!-- dsh-superagent:m1 -->')
@@ -451,7 +451,7 @@ describe('gitcode channel', () => {
     const reply = channelHost(() => '[]')
     await sendGitcode(reply, message('pull', '11', 'disc-1'))
     expect(reply.calls[1]).toEqual(['pr', 'comment', '11', '--body', 'done\n\n<!-- dsh-superagent:m1 -->',
-      '-R', 'infra-test/gctest1', '--no-interactive', '--no-update-check'])
+      '-R', 'acme/widgets', '--no-interactive', '--no-update-check'])
   })
   it('answers gone only for a 404 and rethrows other failures', async () => {
     const gone = channelHost(() => '!404 Issue Not Found')
@@ -460,9 +460,9 @@ describe('gitcode channel', () => {
     await expect(sendGitcode(broken, message('issue', '31'))).rejects.toThrow('500')
   })
   it('links threads through the GitCode repository, and names review discussions', () => {
-    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'infra-test/gctest1', email: 'agent-bot@example.invalid' } }
-    expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/issues/30' })
-    expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/infra-test/gctest1/merge_requests/11' })
+    const links = { gitcode: { cli: '/bin/gc-agent', login: 'agent-bot', repository: 'acme/widgets', email: 'agent-bot@example.invalid' } }
+    expect(gitcodeLink({ kind: 'issue', number: '30' }, links)).toMatchObject({ url: 'https://gitcode.com/acme/widgets/issues/30' })
+    expect(gitcodeLink({ kind: 'pull', number: '11', discussionId: 'disc-1' }, links)).toMatchObject({ url: 'https://gitcode.com/acme/widgets/merge_requests/11' })
     expect(gitcodeLink({ kind: 'pull', number: '11' }, {}).url).toBe('')
   })
 })
@@ -502,7 +502,7 @@ describe('gitcode kind assembly', () => {
   })
   it('finds both threads of a number reference, and exact threads from URLs', () => {
     expect(gitcodeKind.find!('#12')).toEqual({ threads: ['gitcode:issue:12', 'gitcode:pull:12'], terms: [] })
-    expect(gitcodeKind.find!('https://gitcode.com/infra-test/gctest1/merge_requests/12')).toEqual({ threads: ['gitcode:pull:12'], terms: [] })
+    expect(gitcodeKind.find!('https://gitcode.com/acme/widgets/merge_requests/12')).toEqual({ threads: ['gitcode:pull:12'], terms: [] })
     expect(gitcodeKind.find!('unrelated')).toEqual({ threads: [], terms: [] })
   })
   it('names the resolved account as the cli fact', () => {
@@ -592,8 +592,8 @@ describe('gitcode minor fixes', () => {
 })
 
 const lifecyclePull = (number: number): Record<string, unknown> => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
-  html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
-  head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+  html_url: `https://gitcode.com/acme/widgets/merge_requests/${number}`, user: { login: 'carol' },
+  head: { sha: 'abc', ref: 'fix', repo: { full_name: 'acme/widgets' } }, base: { ref: 'main' } })
 const baseTicketOf = (id: string, name: string, follows: Follow[] = []): Ticket =>
   ({ id, title: id, decisionId: `d-${id}`, mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' },
     actor: { source: SOURCE, id: 'alice' }, scope: '' },
@@ -604,10 +604,10 @@ const baseTicketOf = (id: string, name: string, follows: Follow[] = []): Ticket 
 describe('gitcode pull binding', () => {
   const execution = (name: string) => ({ name, directory: `/w/${name}`, assignment: '' })
   const openPull = (number: number): Pull => ({ id: 2, number: String(number), title: 'Fix', state: 'open',
-    html_url: `https://gitcode.com/infra-test/gctest1/merge_requests/${number}`, user: { login: 'carol' },
-    head: { sha: 'abc', ref: 'fix', repo: { full_name: 'infra-test/gctest1' } }, base: { ref: 'main' } })
+    html_url: `https://gitcode.com/acme/widgets/merge_requests/${number}`, user: { login: 'carol' },
+    head: { sha: 'abc', ref: 'fix', repo: { full_name: 'acme/widgets' } }, base: { ref: 'main' } })
   const agentsPull = (number: number, ref: string): Pull =>
-    ({ ...openPull(number), user: { login: 'agent-bot' }, head: { sha: 'abc', ref, repo: { full_name: 'infra-test/gctest1' } } })
+    ({ ...openPull(number), user: { login: 'agent-bot' }, head: { sha: 'abc', ref, repo: { full_name: 'acme/widgets' } } })
   const endedPull = (number: number, at: string, merged = true): Pull =>
     ({ ...openPull(number), state: merged ? 'merged' : 'closed', ...merged ? { merged_at: at } : { closed_at: at } })
   const baseTicket = (id: string, name: string, follows: Follow[] = []): Ticket =>
@@ -637,7 +637,7 @@ describe('gitcode pull binding', () => {
   it('claims the origin pull request of a ticket that started on a pull request', () => {
     const h = host(quiet)
     const origin = pullTrigger({ id: 2, number: '15', title: 'Fix', state: 'open', body: '', user: { login: 'carol' },
-      html_url: 'https://gitcode.com/infra-test/gctest1/merge_requests/15' }, 'agent-bot')
+      html_url: 'https://gitcode.com/acme/widgets/merge_requests/15' }, 'agent-bot')
     h.store.triggers.save(origin)
     h.store.tickets.save({ ...baseTicket('t4', 'other'), origin: { triggerId: origin.id, triggerIds: [origin.id] } })
     expect(claimPull(h.ctx, 't4', openPull(15))).toBeUndefined()
@@ -677,9 +677,9 @@ describe('gitcode pull binding', () => {
     const h = host(quiet)
     const ticket: Ticket = { ...baseTicket('t1', 'one'), ended: { by: 'executor', outcome: 'merged', at: '2026-09-02T00:00:00Z' },
       follows: [{ thread: 'gitcode:pull:9', own: true, closed: { at: '2026-09-02T00:00:00Z', outcome: 'merged' } }] }
-    const notices = pullEndNotices(ticket, '修一下标题', 'infra-test/gctest1')
+    const notices = pullEndNotices(ticket, '修一下标题', 'acme/widgets')
     expect(notices.map(notice => notice.id)).toEqual([key('pr-terminal', '9', 'feishu', JSON.stringify({ chatId: 'oc_1', messageId: 'om_1' }), 'merged')])
-    expect(notices[0]).toMatchObject({ kind: 'notice', text: expect.stringContaining('https://gitcode.com/infra-test/gctest1/merge_requests/9') })
+    expect(notices[0]).toMatchObject({ kind: 'notice', text: expect.stringContaining('https://gitcode.com/acme/widgets/merge_requests/9') })
     expect(notices[0]!.text).toContain('已合并')
     h.store.close()
   })
@@ -718,7 +718,7 @@ describe('gitcode pull lifecycle polling', () => {
       subscriptions: ['t1'], correlated: [], pending: [], meta: { isPr: true, title: 'Fix', number: '9', url: 'u' } })
     h.store.tickets.save({ ...baseTicketOf('t1', 'one'), follows: [{ thread: 'gitcode:pull:9', own: true }] })
     gc(h, { 'pulls/9': { ...lifecyclePull(9), state: 'merged', merged_at: '2026-09-02T00:00:00Z', user: { login: 'agent-bot' },
-      head: { sha: 'abc', ref: 'agent/one', repo: { full_name: 'infra-test/gctest1' } } },
+      head: { sha: 'abc', ref: 'agent/one', repo: { full_name: 'acme/widgets' } } },
       'pulls/9/comments': [] })
     await pollRound(h.ctx)
     expect(h.store.tickets.get('t1')).toMatchObject({ ended: { outcome: 'merged', at: '2026-09-02T00:00:00.000Z' } })
@@ -734,7 +734,7 @@ describe('gitcode pull lifecycle polling', () => {
     vi.spyOn(h.commands, 'withSignal').mockReturnValue(h.commands)
     vi.spyOn(h.commands, 'run').mockImplementation(async (_p: string, args: string[]) => {
       reads.push(String(args[1]))
-      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\//, '').split('?')[0]!
+      const path = String(args[1]).replace(/^repos\/acme\/widgets\//, '').split('?')[0]!
       if (path === 'pulls/9') return JSON.stringify(lifecyclePull(9))
       if (path === 'pulls/10') return JSON.stringify(lifecyclePull(10))
       if (path === 'pulls/9/comments' || path === 'pulls/10/comments') return '[]'
@@ -752,7 +752,7 @@ describe('gitcode branch CI', () => {
   const runItem = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ workflow_run_id: 'r1', workflow_id: 'wf-ci',
     workflow_name: 'CI', status: 'FAILED', event: 'Push', head_branch: 'main', head_sha: HEAD, run_number: 3, ...fields })
   const jobItem = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ id: 'j1', name: 'Check', status: 'FAILED', ...fields })
-  const repoApi = (): Record<string, unknown> => ({ '': { full_name: 'infra-test/gctest1', default_branch: 'main' },
+  const repoApi = (): Record<string, unknown> => ({ '': { full_name: 'acme/widgets', default_branch: 'main' },
     'commits/main': { sha: HEAD } })
   /** Answers the CI reads: `api` paths plus the runs list and each run's jobs; records every command line. */
   function ci(h: ReturnType<typeof host>, api: Record<string, unknown>, runs: Record<string, unknown>[] = [],
@@ -762,7 +762,7 @@ describe('gitcode branch CI', () => {
     vi.spyOn(h.commands, 'run').mockImplementation(async (_program: string, args: string[]) => {
       lines.push(args.join(' '))
       if (args[0] === 'actions') return JSON.stringify(args[1] === 'job' ? (jobsByRun[args[3] ?? ''] ?? []) : runs)
-      const path = String(args[1]).replace(/^repos\/infra-test\/gctest1\/?/, '').split('?')[0]!
+      const path = String(args[1]).replace(/^repos\/acme\/widgets\/?/, '').split('?')[0]!
       if (!(path in api)) throw new Error(`unmocked path: ${path}`)
       return JSON.stringify(api[path])
     })
@@ -789,8 +789,8 @@ describe('gitcode branch CI', () => {
     expect(trigger.threads).toEqual([{ source: SOURCE, id: 'ci:main' }])
     expect(trigger.meta).toMatchObject({ ci: true, branch: 'main', sha: HEAD, revision: 1, runNumber: '3', runId: 'r1' })
     expect(trigger.text).toContain('Check')
-    expect(trigger.text).toContain('gc actions job log r1 j1 -R infra-test/gctest1')
-    expect(trigger.url).toBe(`https://gitcode.com/infra-test/gctest1/commits/detail/${HEAD}`)
+    expect(trigger.text).toContain('gc actions job log r1 j1 -R acme/widgets')
+    expect(trigger.url).toBe(`https://gitcode.com/acme/widgets/commits/detail/${HEAD}`)
     expect(h.store.threads.get('gitcode:ci:main')?.meta).toMatchObject({ facts: { ci: { value: '1 failing' } } })
     ci(h, repoApi(), [runItem({ workflow_run_id: 'r2', run_number: 4 })], { r2: [jobItem({ id: 'j2', name: 'Lint' })] })
     await pollRound(h.ctx)
@@ -821,7 +821,7 @@ describe('gitcode branch CI', () => {
     const h = host({ ...quiet, observeCi: true })
     ci(h, repoApi(), [runItem()], { r1: [jobItem()] })
     await pollRound(h.ctx)
-    ci(h, { '': { full_name: 'infra-test/gctest1', default_branch: 'dev' }, 'commits/dev': { sha: 'fff0000000000000000000000000000000000000' } },
+    ci(h, { '': { full_name: 'acme/widgets', default_branch: 'dev' }, 'commits/dev': { sha: 'fff0000000000000000000000000000000000000' } },
       [runItem({ workflow_run_id: 'r9', run_number: 9, head_branch: 'dev', head_sha: 'fff0000000000000000000000000000000000000' })], { r9: [jobItem()] })
     await pollRound(h.ctx)
     expect(h.receive).not.toHaveBeenCalled()
@@ -864,7 +864,7 @@ describe('gitcode branch CI', () => {
   })
   it('fails the round when the repository reports no default branch, while the streams still run', async () => {
     const h = host({ observeIssues: true, observeCi: true })
-    ci(h, { '': { full_name: 'infra-test/gctest1' }, issues: [], 'issues/comments': [] })
+    ci(h, { '': { full_name: 'acme/widgets' }, issues: [], 'issues/comments': [] })
     await expect(pollRound(h.ctx)).rejects.toThrow('default branch CI')
     expect(sinceOf(h)).toBeDefined()
   })

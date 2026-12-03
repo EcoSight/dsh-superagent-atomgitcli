@@ -33,7 +33,7 @@ describe('gitcode schemas against captured fixtures', () => {
   })
   it('parses the captured user and repository objects', () => {
     expect(() => GitcodeUserSchema.parse(fixture('user.json'))).not.toThrow()
-    expect(GitcodeRepoSchema.parse(fixture('repo-detail.json')).full_name).toBe('infra-test/gctest1')
+    expect(GitcodeRepoSchema.parse(fixture('repo-detail.json')).full_name).toBe('acme/widgets')
   })
   it('rejects payloads missing required identity fields', () => {
     expect(() => GitcodeUserSchema.parse({ id: 1 })).toThrow()

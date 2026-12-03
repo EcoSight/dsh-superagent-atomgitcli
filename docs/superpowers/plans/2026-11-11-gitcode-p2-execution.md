@@ -16,7 +16,7 @@
 - `src/core/**` stays untouched. `src/sources/github*.ts`/`feishu*.ts` remain read-only references; their P1-era mirrored code may be adapted, not deleted (github-watch stays disabled per D1).
 - Naming (permanent, G2): kind `'gitcode'`, thread keys `gitcode:issue:<n>`/`gitcode:pull:<n>`, KV prefixes `gitcode-*`, prompt part `skill/gitcode`, environment variables `DSH_SUPERAGENT_GITCODE_{REPOSITORY,ACCOUNT,COMMIT_EMAIL,NUMBER,PR_HEAD}`.
 - v5 facts to code against: PR `state` enum is **open/closed/merged** (`merged` is a distinct state); the PR head ref is `refs/merge-requests/<n>/head`; `head.repo.full_name` carries the fork distinction; the push-permission signal is `repos/<r>/collaborators` with `access_level` (30 = Developer may push, 50 = Owner).
-- Rulings applied: D6 (no auto-merge — no `--auto` exists), D10 (reviewer crediting section removed, PR description thanks instead), D12 (deployment repository is `infra-test/gctest1`), D3 (no notifications API).
+- Rulings applied: D6 (no auto-merge — no `--auto` exists), D10 (reviewer crediting section removed, PR description thanks instead), D12 (deployment repository is `acme/widgets`), D3 (no notifications API).
 - `DSH_SUPERAGENT_GITCODE_COMMIT_EMAIL` comes from the account's `user.email` field read at resolution; **its value never appears in tests, logs, facts or panel output** — only in the deployment object and the worker environment.
 - Pre-commit hooks gate every commit (gitleaks workspace + history); conventional commit messages ending with `Co-Authored-By: Claude Code <noreply@anthropic.com>`; tests never touch the network (mock `Commands.run`); `docs.spec.ts`/`locales.spec.ts`/`bundle-patch.spec.ts` enforce doc and wiring sync; `pnpm check` is every task's final gate.
 
@@ -183,7 +183,7 @@ export async function readGitcode(commands: Commands, resource: string): Promise
 - Modify: `SETUP.md`, `docs/006-deployment.md`, `docs/007-architecture.md`, `README.md` (the one-repository sentence)
 - Test: `tests/docs.spec.ts`
 
-- [ ] **Step 1:** Rewrite SETUP's probe (gc before gh) and questions 2/3/5 for GitCode (`infra-test/gctest1`, the dedicated agent account, the gc-agent wrapper); drop the auto-merge question (D6); 006's Accounts section gains the gc-agent wrapper example and the collaborators push check; 007 tables gain gitcode-pull; README names a GitCode repository.
+- [ ] **Step 1:** Rewrite SETUP's probe (gc before gh) and questions 2/3/5 for GitCode (`acme/widgets`, the dedicated agent account, the gc-agent wrapper); drop the auto-merge question (D6); 006's Accounts section gains the gc-agent wrapper example and the collaborators push check; 007 tables gain gitcode-pull; README names a GitCode repository.
 - [ ] **Step 2:** `pnpm check` green.
 - [ ] **Step 3:** Commit `docs(gitcode): the P2 setup and documentation story`.
 
@@ -198,11 +198,11 @@ export async function readGitcode(commands: Commands, resource: string): Promise
 
 ### Task 11: Real end-to-end — ⛔ GATED on atomgit-cli/cli#641
 
-**Preconditions:** cli#641 delivered (the `gc auth git-credential` subcommand answers the git credential protocol); `gc-agent auth login` done by the operator with the dedicated agent account; the model provider configured by the operator; the GitCode Source block saved (`infra-test/gctest1`, `gc-agent`).
+**Preconditions:** cli#641 delivered (the `gc auth git-credential` subcommand answers the git credential protocol); `gc-agent auth login` done by the operator with the dedicated agent account; the model provider configured by the operator; the GitCode Source block saved (`acme/widgets`, `gc-agent`).
 
 - [ ] **Step 1:** `printf 'protocol=https\nhost=gitcode.com\n\n' | gc-agent auth git-credential` answers credentials (the operator runs this; the answer never enters the transcript).
 - [ ] **Step 2:** Save `source:gitcode` and the policy block through the management API; health turns `ready` on the running profile.
-- [ ] **Step 3:** A real ticket: the operator comments `@<agent login> …` on a gctest1 issue; the ticket opens; the worker clones through the prepare command, commits, pushes through the credential helper, opens the PR with `gc`, reports `pr_number`, and the merge ends the ticket.
+- [ ] **Step 3:** A real ticket: the operator comments `@<agent login> …` on a widgets issue; the ticket opens; the worker clones through the prepare command, commits, pushes through the credential helper, opens the PR with `gc`, reports `pr_number`, and the merge ends the ticket.
 - [ ] **Step 4:** Record the run in the RFC's M2 status and sync the tracking issue; commit the doc change.
 
 ## Out of scope
