@@ -54,7 +54,8 @@ It asks one short question at a time, shows the full plan once, and then install
 
 ## Documentation
 
-Read the numbered documents in order; each builds only on the ones before it.
+- [快速上手 / Quickstart](docs/quickstart.md): 从零安装到第一次使用——面向新用户的完整指导
+- Read the numbered documents in order; each builds only on the ones before it.
 
 - [000 Philosophy](docs/000-philosophy.md)
 - [001 Domain model](docs/001-domain.md)
