@@ -1,6 +1,6 @@
 # GitCode v5 API 映射（P0 实测）
 
-夹具来源：`scripts/gitcode-fixtures.sh`（2026-11-11，gc 0.16.0，只读 GET，测试仓 `infra-test/gctest1`）。
+夹具来源：`scripts/gitcode-fixtures.sh`（2026-11-11，gc 0.16.0，只读 GET，测试仓 `acme/widgets`）。
 真实响应存于 `tests/fixtures/gitcode/`，由 `tests/gitcode-schemas.spec.ts` 持续校验。
 本文档是 P1 实现的端点事实权威；结论以当日实测为准（v5 迭代快）。
 

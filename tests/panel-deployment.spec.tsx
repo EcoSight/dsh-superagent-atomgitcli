@@ -165,7 +165,7 @@ it('shows the GitCode account and its setup problem on the Deployment page', asy
     await settle()
   }
   server.form = fakeForm().form
-  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: { login: 'gc-agent', repository: 'infra-test/gctest1' }, github: { login: 'gh-agent' } } }
+  server.setup = { ...server.setup, accounts: { ...server.setup.accounts!, gitcode: { login: 'gc-agent', repository: 'acme/widgets' }, github: { login: 'gh-agent' } } }
   await render()
   expect(text()).toContain('GitCode 账号')
   expect(text()).toContain('@gc-agent')

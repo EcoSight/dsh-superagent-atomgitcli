@@ -114,7 +114,7 @@ Cookbook 原话：新 Source *"does not automatically receive a built-in skill, 
   ⑦ **评论结构（OQ6）**：PR 评论带 `discussion_id`（哈希串，回复分组键）、`comment_type`（如 `pr_comment`）、`diff_file`/`diff_position`（行内评论）、`resolved` 布尔——与 `gc pr reply`/`gc pr comment resolve` 对应良好；
   ⑧ **无通知 API**：`/api/v5/notifications` 404，CLI 亦无对应命令（D3 维持）；
   ⑨ **`GC_CONFIG_DIR` 隔离实测通过**：空目录下 `gc auth status` 显示未登录、无回落到默认配置——机制成立，双账号实测需操作者登录第二个账号；
-  ⑩ **大小写不敏感解析**：`users/Aflyingto` 解析回 `aflyingto`、`repos/Infra-Test/gctest1` 返回规范名 `infra-test/gctest1`——与 GitHub 行为一致，core 的 `sameName` 安全；
+  ⑩ **大小写不敏感解析**：`users/Alice` 解析回 `alice`、`repos/Acme/widgets` 返回规范名 `acme/widgets`——与 GitHub 行为一致，core 的 `sameName` 安全；
   另（**P0 定稿**，2026-11-11，夹具与映射见 `docs/gitcode-api-mapping.md` + `tests/fixtures/gitcode/`）：
   - 裸 `since` 是 **HTTP 400 硬错误**（错误信息直接给出格式要求 `yyyy-MM-dd'T'HH:mm:ssXXX`）而非静默空列表——修正本节此前"静默返回空"的表述；带 `Z` 或编码后的 `+08:00` 均有效，查询构造仍须 `encodeURIComponent`；
   - `pulls/<n>/reviews` 端点**不存在**（404）→ P1 不读 review 状态，P2 若需要另探替代路径；
@@ -274,17 +274,17 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 流水线读取已确认由 `gc actions run list` 覆盖（P4 直接可用）。**依赖项交付后按各自 issue 恢复对应工作，无需重新评估优先级。**
 
-2026-11-11 交互确认补充：**P2 部署仓沿用 `infra-test/gctest1`**（D12）；OQ9 环境现在就搭（进行中）；fork 的 RFC 追踪 issue 已关闭并迁移至 EcoSight PR #1；遗留 Minor 修复 5 项进行中（文档与 locale 键、测试健壮性两项）。
+2026-11-11 交互确认补充：**P2 部署仓沿用 `acme/widgets`**（D12）；OQ9 环境现在就搭（进行中）；fork 的 RFC 追踪 issue 已关闭并迁移至 EcoSight PR #1；遗留 Minor 修复 5 项进行中（文档与 locale 键、测试健壮性两项）。
 
 ### M2 状态（2026-11-12，Task 11 完成——真实环境端到端）
 
-全链路实测通过（`infra-test/gctest1`，issue #93 → PR #38）：@ecosight 评论 → explicit 工单 → worker clone/commit/push（**gc-agent 凭据协议，cli#641 已交付 0.17.0**）→ PR #38 → pr_number 绑定 → 追加请求（订阅扇出 resume）→ 人合并（D6）→ 轮询发现 merged → 工单 ended/merged → 回评通知（幂等 marker 实证）。Task 11 四步全部执行完毕。
+全链路实测通过（`acme/widgets`，issue #93 → PR #38）：@agent-bot 评论 → explicit 工单 → worker clone/commit/push（**gc-agent 凭据协议，cli#641 已交付 0.17.0**）→ PR #38 → pr_number 绑定 → 追加请求（订阅扇出 resume）→ 人合并（D6）→ 轮询发现 merged → 工单 ended/merged → 回评通知（幂等 marker 实证）。Task 11 四步全部执行完毕。
 
 遗留备忘：`observeIssues` 默认关（D3），新 Issue 正文的 @ 不触发工单——需评论或在设置里打开接收新 Issue。
 
 ### M3 状态（2026-11-13，P4 完成——CI 触发真实环境闭环）
 
-真实演练全链路实证（`atomgit-cli/dsh-superagent-test`，受控失败杠杆 `.ci/signal`）：推 `fail` → run #7 FAILED（**零人工评论**）→ `gitcode-ci:branch:main:1` 触发（失败集 ∅→[Check]，基线后首次集合变化）→ 四道闸门按设计工作（接收 observeCi 默认开 → 准入存储格 inferred（发布 PUT 设定）→ 评估 auto → 规则 `ci` 匹配）→ **inferred 工单 29a2a699** → worker 依触发文本的 run/job 指引读失败日志 → **PR #3 "fix: restore CI signal to 'ok'"**（+1/-1 精准修复，修复分支 MR 流水线 COMPLETED 自证）→ 人合并（D6）→ run #9 COMPLETED（main 恢复绿）→ **恢复触发**（revision 2，received 9→10，主 Session 评估为无需新工作，落工单线程）→ 工单 ended/merged。
+真实演练全链路实证（`example-org/ci-test-repo`，受控失败杠杆 `.ci/signal`）：推 `fail` → run #7 FAILED（**零人工评论**）→ `gitcode-ci:branch:main:1` 触发（失败集 ∅→[Check]，基线后首次集合变化）→ 四道闸门按设计工作（接收 observeCi 默认开 → 准入存储格 inferred（发布 PUT 设定）→ 评估 auto → 规则 `ci` 匹配）→ **inferred 工单 29a2a699** → worker 依触发文本的 run/job 指引读失败日志 → **PR #3 "fix: restore CI signal to 'ok'"**（+1/-1 精准修复，修复分支 MR 流水线 COMPLETED 自证）→ 人合并（D6）→ run #9 COMPLETED（main 恢复绿）→ **恢复触发**（revision 2，received 9→10，主 Session 评估为无需新工作，落工单线程）→ 工单 ended/merged。
 
 发布 PUT（存量部署一次性）：policy 保存为三规则（copy/visual/ci）+ `gitcode.admission.ci.unlistedUnaddressed = inferred`（同一次保存）。同集合持续失败不重复触发（防风暴语义实证）。P4 计划 8 任务全部完成（mock 级 `pnpm check` 1286/1286 + 上列真实闭环）。
 
@@ -302,12 +302,12 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 
 ### 测试仓切换（2026-11-12，D12 修订——P4 前置就绪）
 
-新测试仓 **`atomgit-cli/dsh-superagent-test`**（私有，AtomGit-CLI 组织）替代 `infra-test/gctest1` 成为部署仓——gctest1 无流水线，P4 需要可观测 CI。当次切换实测记录：
+新测试仓 **`example-org/ci-test-repo`**（私有，AtomGit-CLI 组织）替代 `acme/widgets` 成为部署仓——widgets 无流水线，P4 需要可观测 CI。当次切换实测记录：
 
-- **仓库与权限**：`gc repo create` 建私仓；ecosight 以**直接协作者**加入（`access_level 30`，恰为探针阈值边界；它不是该组织成员，与 gctest1 的组织继承路径不同）。邀请需网页接受（v5 似无邀请列出/接受端点，探针 404）。
+- **仓库与权限**：`gc repo create` 建私仓；agent-bot 以**直接协作者**加入（`access_level 30`，恰为探针阈值边界；它不是该组织成员，与 widgets 的组织继承路径不同）。邀请需网页接受（v5 似无邀请列出/接受端点，探针 404）。
 - **CI 夹具**：`.gitcode/workflows/ci.yml`——Check 任务，push/MR(main) 触发；`.ci/signal` 为 `ok`（或缺失）通过、`fail` 失败且错误信息自解释，即 P4 的「受控失败」杠杆。**新仓 Actions 默认关闭**且开启仅接受 web 会话 JWT（PAT 不可，操作者在网页开启）；开启后 run #1 实测触发并 COMPLETED。
-- **服务切换**：source:gitcode repository 切至新仓（保存即重启，部署探针重过）；executor prepare 参数化为 `git clone https://gitcode.com/$DSH_SUPERAGENT_GITCODE_REPOSITORY.git "$DSH_SUPERAGENT_DIR"`（去掉 gctest1 硬编码，后续换仓不再改执行器）。
-- **冒烟**：新仓 issue #1 非 @ 正文未触发（D3 一致）；非请求评论 received 5→6、judged 3→4、未派工；gitcode 源持续 ready，gctest1 遗留订阅线程无 404 噪音。
+- **服务切换**：source:gitcode repository 切至新仓（保存即重启，部署探针重过）；executor prepare 参数化为 `git clone https://gitcode.com/$DSH_SUPERAGENT_GITCODE_REPOSITORY.git "$DSH_SUPERAGENT_DIR"`（去掉 widgets 硬编码，后续换仓不再改执行器）。
+- **冒烟**：新仓 issue #1 非 @ 正文未触发（D3 一致）；非请求评论 received 5→6、judged 3→4、未派工；gitcode 源持续 ready，widgets 遗留订阅线程无 404 噪音。
 ## 8. 开放问题（请在评论中回答）
 
 1. **OQ1 编号语义** ✅ 已定论（2026-11-11 实测）：issue（字符串）与 PR（数字）**每仓独立编号**，跨仓重号实证（两仓均含 issue 13/14/15）；网页 URL `/issues/<n>`、`/merge_requests/<n>`，v5 API 路径 `pulls/<n>`。Thread id 采用类型前缀方案。
@@ -337,5 +337,5 @@ P0/P1 完成（PR：EcoSight/dsh-superagent-atomgitcli#1，终评审通过 + 修
 | D9 | T1/T2 在 atomgit-cli/cli 仓实现并独立交付，作为 P2 的外部前置跟踪；本 RFC 只定义其验收契约 | 两个代码库各自演进；P2 排期以交付为准（评审新增） |
 | D10 | reviewer 署名段砍除（OQ3 交互确认） | GitCode 无 noreply 邮箱；伪适地址有碰撞风险；PR 描述口头致谢保留社交价值，平台支持后可逆恢复 |
 | D11 | P4 紧接 P2（OQ8 交互确认） | `gc actions run list` 已验证可用，CI 触发不依赖 CLI 交付 |
-| D12 | P2 部署仓沿用 infra-test/gctest1（交互确认）；**2026-11-12 修订：切至 `atomgit-cli/dsh-superagent-test` 私有仓** | 原仓无流水线，P4 需要可观测 CI；新仓带受控失败夹具与 ecosight 直接协作授权（见「测试仓切换」小节） |
+| D12 | P2 部署仓沿用 acme/widgets（交互确认）；**2026-11-12 修订：切至 `example-org/ci-test-repo` 私有仓** | 原仓无流水线，P4 需要可观测 CI；新仓带受控失败夹具与 agent-bot 直接协作授权（见「测试仓切换」小节） |
 | D13 | 放弃 Phase B 多平台抽象，单平台深耕（2026-11-16，交互批准「按推荐执行」） | 上游回填窗口已随 P2–P5 关闭；Gitee 复用无需求证据；A→B「机械重组」前提失效；现状零维护成本，第二平台出现时按 cookbook §11 加 kind 即可（见「Phase B 拍板」小节） |
